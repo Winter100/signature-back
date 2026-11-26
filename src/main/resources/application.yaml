@@ -1,0 +1,11 @@
+spring:
+  application:
+    name: sign
+
+  profiles:
+    default: dev
+
+app:
+  jwt:
+    access-secret: ${JWT_ACCESS_SECRET_BASE64:}
+    refresh-secret: ${JWT_REFRESH_SECRET_BASE64:}

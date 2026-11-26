@@ -1,0 +1,12 @@
+package com.project.sign.security;
+
+import org.springframework.security.oauth2.jwt.Jwt;
+
+import java.util.Objects;
+
+public class TokenUtil {
+
+    public static Long parseId(Jwt jwt) {
+        return Long.parseLong(Objects.requireNonNull(jwt.getSubject()));
+    }
+}
