@@ -1,7 +1,7 @@
 package com.project.sign.security;
 
-import com.project.sign.member.Member;
-import com.project.sign.member.MemberRepository;
+import com.project.sign.member.entities.Member;
+import com.project.sign.member.repository.MemberRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;

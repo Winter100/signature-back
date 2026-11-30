@@ -7,6 +7,10 @@ import java.util.Objects;
 public class TokenUtil {
 
     public static Long parseId(Jwt jwt) {
-        return Long.parseLong(Objects.requireNonNull(jwt.getSubject()));
+        try {
+            return Long.parseLong(Objects.requireNonNull(jwt.getSubject()));
+        } catch (Exception e) {
+            throw new IllegalArgumentException("JWT를 찾을 수 없습니다.");
+        }
     }
 }

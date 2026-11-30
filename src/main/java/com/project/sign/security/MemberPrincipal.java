@@ -1,6 +1,6 @@
 package com.project.sign.security;
 
-import com.project.sign.member.Member;
+import com.project.sign.member.entities.Member;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.User;
 

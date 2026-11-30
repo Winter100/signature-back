@@ -1,8 +1,8 @@
 package com.project.sign.auth;
 
 import com.project.sign.auth.dto.LoginResponse;
-import com.project.sign.member.Member;
-import com.project.sign.member.MemberRepository;
+import com.project.sign.member.entities.Member;
+import com.project.sign.member.repository.MemberRepository;
 import com.project.sign.security.JwtTokenService;
 import com.project.sign.security.MemberPrincipal;
 import lombok.RequiredArgsConstructor;

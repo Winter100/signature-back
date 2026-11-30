@@ -1,4 +1,4 @@
-package com.project.sign.member;
+package com.project.sign.member.entities;
 
 public enum Role {
     ADMIN("관리자"),

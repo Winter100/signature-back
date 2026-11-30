@@ -1,7 +1,7 @@
 package com.project.sign.security;
 
 import com.project.sign.auth.AuthController;
-import com.project.sign.sign.controller.SignController;
+import com.project.sign.member.controller.MemberController;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
@@ -88,7 +88,10 @@ class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(PathPatternRequestMatcher.pathPattern(consolePath + "/**")).denyAll()
-                        .requestMatchers(HttpMethod.GET, SignController.SIGN_PATH+"/**").permitAll() // 삭제 예정
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/v1/sign/**",
+                                MemberController.MEMBER_PATH+"/**" // Todo 점검하기
+                        ).permitAll() // 삭제 예정
                         .requestMatchers(HttpMethod.POST, AuthController.LOGIN_PATH, AuthController.REGISTER_PATH,
                                 AuthController.REFRESH_PATH).permitAll()
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
