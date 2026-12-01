@@ -2,6 +2,11 @@ spring:
   application:
     name: sign
 
+  jackson:
+    datatype:
+      enum:
+        fail-on-numbers-for-enums: true
+
   profiles:
     default: dev
 
