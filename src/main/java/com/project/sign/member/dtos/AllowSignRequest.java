@@ -1,9 +1,9 @@
 package com.project.sign.member.dtos;
 
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 
 public record AllowSignRequest(
-        @NotBlank
+        @NotNull
         Boolean apply
 ) {
 }

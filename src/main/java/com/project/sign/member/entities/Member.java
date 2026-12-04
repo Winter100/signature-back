@@ -10,25 +10,7 @@ import org.hibernate.annotations.UpdateTimestamp;
 
 import java.time.Instant;
 import java.util.Locale;
-
-
-/**
- * 필요한 데이터
- * id
- * 이메일
- * 해쉬 패스워드
- * 닉네임
- * 프로필 이미지
- * 생성일
- * 수정일
- * 삭제일
- * Role
- * <p>
- * Todo
- * 크리에이터와 일반 유저 나누기
- * 사인 받을지 안받을지 선택 가능하게 하기
- */
-
+import java.util.UUID;
 
 @Entity
 @Table(name = "members",
@@ -56,8 +38,7 @@ public class Member {
     @Column(nullable = false, unique = true)
     private String nickname;
 
-    // 프로필 이미지, 포토카드와 다름
-    private String profileImage;
+    private UUID profileImageKey;
 
     @Column(nullable = false)
     @Enumerated(EnumType.STRING)
@@ -73,6 +54,8 @@ public class Member {
 
     private Boolean allowSign;
 
+    @Column(nullable = false)
+    private boolean creatorVerified;
 
     public Member(String email, String hashPassword, String nickname) {
         this.email = email.toLowerCase(Locale.ROOT);
@@ -80,6 +63,7 @@ public class Member {
         this.nickname = nickname;
         this.role = Role.USER;
         this.allowSign = false;
+        this.creatorVerified = false;
         this.deletedAt = null;
     }
 
@@ -101,7 +85,12 @@ public class Member {
     public void changeAllowSign(Boolean allow){
         this.allowSign = allow;
     }
-    // 프로필 이미지 변경 메서드
+    public void updateProfile(String nickname, UUID profileImageKey) {
+        this.nickname = nickname;
+        if (profileImageKey != null) {
+            this.profileImageKey = profileImageKey;
+        }
+    }
     // 이메일이 같은지 검증 메서드
     // Role 변경 메서드
     // 사인 신청 허용 여부 변경 메서드
