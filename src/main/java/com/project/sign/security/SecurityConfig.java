@@ -1,6 +1,7 @@
 package com.project.sign.security;
 
 import com.project.sign.auth.AuthController;
+import com.project.sign.member.controller.CreatorController;
 import com.project.sign.member.controller.MemberController;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
@@ -8,12 +9,14 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -38,6 +41,7 @@ import java.net.URI;
 import java.util.List;
 
 @Configuration(proxyBeanMethods = false)
+@EnableMethodSecurity
 class SecurityConfig {
 
     @Bean
@@ -88,9 +92,10 @@ class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(PathPatternRequestMatcher.pathPattern(consolePath + "/**")).denyAll()
-                        .requestMatchers(HttpMethod.GET, MemberController.ALLOW_CREATOR_PATH).permitAll()
+                        .requestMatchers(HttpMethod.GET, MemberController.ALLOW_CREATOR_PATH,
+                                MemberController.PUBLIC_PROFILE_IMAGE, CreatorController.PLATFORM).permitAll()
                         .requestMatchers(HttpMethod.POST, AuthController.LOGIN_PATH, AuthController.REGISTER_PATH,
-                                AuthController.REFRESH_PATH).permitAll()
+                                AuthController.REFRESH_PATH, AuthController.LOGOUT_PATH).permitAll()
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .exceptionHandling(exceptions -> exceptions
@@ -110,11 +115,18 @@ class SecurityConfig {
 
     @Bean
     CorsConfigurationSource apiCors(
-            @Value("${FRONTEND_ORIGIN:${app.cors.frontend-origin:}}") String frontendOrigin) {
+            @Value("${FRONTEND_ORIGIN:${app.cors.frontend-origin:}}") String frontendOrigin,
+            Environment environment) {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        CorsConfiguration cors = new CorsConfiguration();
         if (!frontendOrigin.isBlank()) {
-            CorsConfiguration cors = new CorsConfiguration();
-            cors.setAllowedOrigins(List.of(validateOrigin(frontendOrigin)));
+            cors.addAllowedOrigin(validateOrigin(frontendOrigin));
+        }
+        String localOrigin = "http://localhost:3000";
+        if (environment.matchesProfiles("dev & !prod") && !localOrigin.equals(frontendOrigin)) {
+            cors.addAllowedOrigin(localOrigin);
+        }
+        if (cors.getAllowedOrigins() != null) {
             cors.setAllowedMethods(List.of("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
             cors.setAllowedHeaders(List.of("Authorization", "Content-Type"));
             cors.setAllowCredentials(true);

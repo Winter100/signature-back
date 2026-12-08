@@ -1,5 +1,6 @@
 package com.project.sign.sign.service;
 
+import com.project.sign.member.MemberImageUrls;
 import com.project.sign.member.entities.Member;
 import com.project.sign.member.entities.Role;
 import com.project.sign.member.repository.MemberRepository;
@@ -12,32 +13,45 @@ import com.project.sign.sign.entities.Signature;
 import com.project.sign.sign.entities.Status;
 import com.project.sign.sign.repository.SignRequestRepository;
 import com.project.sign.sign.repository.SignatureRepository;
+import com.project.sign.storage.service.SignatureImageStorage;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 @Transactional
 public class SignService {
 
+    private static final ZoneId REQUEST_ZONE = ZoneId.of("Asia/Seoul");
+
     private final SignatureRepository signatureRepository;
     private final SignRequestRepository signRequestRepository;
     private final MemberRepository memberRepository;
+    private final MemberImageUrls imageUrls;
+    private final SignatureImageStorage signatureImages;
+    private final TransactionTemplate transactions;
 
     /**
      * - 사인 요청
      * 팬 -> 크리에이터 에게 사인 요청
-     * - SignRequest 테이블에 등록
-     * - 추후 크리에이터가 자신의 사인 요청 목록 조회 가능
-     * Todo 만약 요청이 여러번 온다면 어떻게 해결..?
      */
     @Transactional
     public void signRequest(SignRequestDto signRequestDto, Long fanId, Long creatorId) {
 
-        Member creator = memberRepository.findById(creatorId).orElseThrow(
+        Member creator = memberRepository.findActiveByIdForUpdate(creatorId).orElseThrow(
                 () -> new NotFoundException("찾을 수 없는 크리에이터입니다.")
         );
 
@@ -46,32 +60,77 @@ public class SignService {
         );
 
         creator.hasRole(Role.CREATOR);
+        if (!Boolean.TRUE.equals(creator.getAllowSign())) {
+            throw new ForbiddenException("사인 요청을 받지 않는 크리에이터입니다.");
+        }
 
         String name = signRequestDto.nickname() != null ? signRequestDto.nickname() : fan.getNickname();
 
-        SignRequest signRequest = new SignRequest(
-                fan,
-                creator,
-                name,
-                signRequestDto.cheerLetter(),
-                signRequestDto.fanLetter()
-        );
+        LocalDate now = LocalDate.now(REQUEST_ZONE);
 
-        signRequestRepository.save(signRequest);
+        signRequestRepository.insertIfAbsent(
+                fan, creator, name,
+                signRequestDto.signInscription(), signRequestDto.messageToCreator(), now,
+                Status.PENDING
+        );
     }
 
     /**
      * 크리에이터에게 온 사인 요청 조회
      */
     @Transactional(readOnly = true)
-    public List<SignRequest> findAllByCreatorId(Long creatorId, Status status) {
+    public List<SignatureRequestResponseCreatorDto> findAllByCreatorRequestSignList(Long creatorId, Status status) {
 
         Member creator = memberRepository.findById(creatorId).orElseThrow(
                 () -> new NotFoundException("찾을 수 없는 크리에이터입니다.")
         );
         creator.hasRole(Role.CREATOR);
 
-        return signRequestRepository.findAllByCreatorIdAndStatus(creatorId, status);
+        return signRequestRepository.findAllByCreatorRequestSignList(creatorId, status).stream()
+                .map(request -> new SignatureRequestResponseCreatorDto(
+                        request.getId(), creatorRequestMember(request.getFan()), creatorRequestMember(request.getCreator()),
+                        request.getNickname(), request.getSignInscription(), request.getMessageToCreator(),
+                        request.getStatus(), request.getCreatedAt()))
+                .toList();
+    }
+
+    /**
+     * 유저가 요청한 사인 목록 조회
+     */
+    @Transactional(readOnly = true)
+    public List<SignatureRequestResponseFanDto> findAllByFanRequestSignList(Long fanId) {
+        return signRequestRepository.findAllByFanRequestSignList(fanId, Status.PENDING).stream()
+                .map(request -> new SignatureRequestResponseFanDto(
+                        request.getId(), fanRequestMember(request.getFan()), fanRequestMember(request.getCreator()),
+                        request.getNickname(), request.getSignInscription(), request.getMessageToCreator(), request.getCreatedAt()))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public TodaySignRequestResponse findTodayRequest(Long fanId, Long creatorId) {
+        TodaySignRequestResponse.SubmittedRequest request = signRequestRepository
+                .findByFan_IdAndCreator_IdAndRequestAt(fanId, creatorId, LocalDate.now(REQUEST_ZONE))
+                .map(saved -> new TodaySignRequestResponse.SubmittedRequest(
+                        saved.getId(),
+                        new TodaySignRequestResponse.Creator(saved.getCreator().getId(), saved.getCreator().getNickname(),
+                                visibleRole(saved.getCreator())),
+                        saved.getNickname(), saved.getSignInscription(), saved.getMessageToCreator(), saved.getCreatedAt()))
+                .orElse(null);
+        return new TodaySignRequestResponse(request);
+    }
+
+    private SignatureRequestResponseCreatorDto.SimpleMember creatorRequestMember(Member member) {
+        return new SignatureRequestResponseCreatorDto.SimpleMember(
+                member.getId(), member.getNickname(), imageUrls.profile(member.getProfileImageKey()), visibleRole(member));
+    }
+
+    private SignatureRequestResponseFanDto.SimpleMember fanRequestMember(Member member) {
+        return new SignatureRequestResponseFanDto.SimpleMember(
+                member.getId(), member.getNickname(), imageUrls.profile(member.getProfileImageKey()), visibleRole(member));
+    }
+
+    private Role visibleRole(Member member) {
+        return member.getDeletedAt() == null ? member.getRole() : null;
     }
 
     /**
@@ -98,18 +157,33 @@ public class SignService {
      * 유저가 보관중인 모든 목록 조회
      */
     @Transactional(readOnly = true)
-    public List<SignatureResponse> findAllSignatureByOwnerId(Long ownerId) {
-        return signatureRepository.findAllByOwnerId(ownerId);
+    public List<StoredSignatureResponse> findAllSignatureByOwnerId(Long ownerId) {
+        List<Signature> signatures = signatureRepository.findStoredByOwnerId(ownerId);
+        List<Long> creatorIds = signatures.stream().map(Signature::getCreatorId).distinct().toList();
+        Map<Long, Member> creators = memberRepository.findAllById(creatorIds).stream()
+                .collect(Collectors.toMap(Member::getId, Function.identity()));
+        return signatures.stream()
+                .map(signature -> storedSignature(signature, creators.get(signature.getCreatorId())))
+                .toList();
     }
 
-    /**
-     * 유저가 요청한 사인 목록 조회
-     */
-    @Transactional(readOnly = true)
-    public List<SignatureRequestResponseDto> findAllSignRequest(Long fanId){
-        return signRequestRepository.findAllByRequestList(fanId);
+    private StoredSignatureResponse storedSignature(Signature signature, Member creator) {
+        String creatorNickname = signature.getCreatorNickname();
+        if (creatorNickname == null && creator != null) {
+            creatorNickname = creator.getNickname();
+        }
+        boolean hasActiveCreator = creator != null && creator.getDeletedAt() == null;
+        var profile = new SignatureRequestResponseFanDto.SimpleMember(
+                signature.getCreatorId(),
+                hasActiveCreator ? creator.getNickname() : creatorNickname,
+                hasActiveCreator ? imageUrls.profile(creator.getProfileImageKey()) : null,
+                hasActiveCreator ? creator.getRole() : null);
+        return new StoredSignatureResponse(
+                signature.getId(), signature.getSignImage(), signature.getImageKey(),
+                signature.getDescription(), signature.getMessage(), signature.getCreatedAt(),
+                signature.getUpdatedAt(), signature.isPublicStatus(), signature.getRecipientNickname(),
+                creatorNickname, profile);
     }
-
 
     /**
      * 사인 상세 조회
@@ -127,10 +201,12 @@ public class SignService {
             }
         }
 
-        return SignatureResponse.from(
+        return new SignatureResponse(
                 signature.getId(),
                 signature.getSignImage(),
+                signature.getImageKey(),
                 signature.getDescription(),
+                signature.getMessage(),
                 signature.getCreatedAt(),
                 signature.getUpdatedAt(),
                 signature.isPublicStatus()
@@ -151,9 +227,13 @@ public class SignService {
             throw new ForbiddenException("소유자만 수정할 수 있습니다.");
         }
 
-        // 사인 설명 (메모)
+        if (signature.getDeletedAt() != null) {
+            throw new NotFoundException("사인을 찾을 수 없습니다.");
+        }
+
         if (signatureUpdateRequest.description() != null) {
-            signature.changeDescription(signatureUpdateRequest.description());
+            String description = signatureUpdateRequest.description().strip();
+            signature.changeDescription(description.isEmpty() ? null : description);
         }
 
         // 사인 공개여부
@@ -199,61 +279,61 @@ public class SignService {
     /**
      * 크리에이터가 받은 사인 요청에서 사인 선물
      */
-    @Transactional
-    public void gift(SignGiftRequest signGiftRequest, Long creatorId, Long signRequestId) {
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void gift(SignGiftRequest gift, Long creatorId, Long signRequestId) {
+        transactions.executeWithoutResult(transaction -> {
+            Member creator = requireGiftCreator(creatorId);
+            requirePendingRequest(creator, signRequestRepository.findById(signRequestId));
+        });
 
-        // 현재 작업하는 크리에이터 조회
-        Member creator = memberRepository.findById(creatorId).orElseThrow(
+        signatureImages.prepare(creatorId, gift.imageKey());
+
+        transactions.executeWithoutResult(transaction -> {
+            Member creator = requireGiftCreator(creatorId);
+            SignRequest signRequest = findPendingRequestForUpdate(creator, signRequestId);
+            Member fan = signRequest.getFan();
+            String nickname = signRequest.getNickname();
+            String recipient = nickname == null || nickname.isBlank() ? fan.getNickname() : nickname.strip();
+
+            signatureImages.attach(creatorId, gift.imageKey());
+            signatureRepository.save(Signature.gift(recipient, gift.message(), creator, fan, gift.imageKey()));
+            signRequest.changeStatus(Status.RESOLVE);
+        });
+    }
+
+    private Member requireGiftCreator(Long creatorId) {
+        Member creator = memberRepository.findByIdAndDeletedAtIsNull(creatorId).orElseThrow(
                 () -> new NotFoundException("찾을 수 없는 크리에이터입니다.")
         );
-
-        // ROLE이 크리에이터가 맞는지 확인
         creator.hasRole(Role.CREATOR, "크리에이터만 선물할 수 있습니다.");
-
-        // 팬이 요청한 사인 조회
-        SignRequest signRequest = signRequestRepository.findById(signRequestId).orElseThrow(
-                () -> new NotFoundException("찾을 수 없는 요청입니다.")
-        );
-
-        // 1. 팬이 사인을 요청한 크리에이터와 현재 작업하는 크리에이터가 맞는지
-        // 2. 현재 사인 요청의 상태가 대기 상태인지 확인
-        if (!signRequest.isEqualsCreator(creator) && signRequest.getStatus() == Status.PENDING) {
-            throw new IllegalArgumentException("사인을 선물 할 수 없는 상태입니다.");
-        }
-
-        Member fan = memberRepository.getReferenceById(signRequest.getFan().getId());
-
-        // 선물할 사인 생성
-        Signature signature = new Signature(
-                signGiftRequest.message(),
-                creator,
-                fan,
-                signGiftRequest.image(),
-                signGiftRequest.drawing_path()
-        );
-
-        signRequest.changeStatus(Status.RESOLVE);
-        signatureRepository.save(signature);
+        return creator;
     }
 
     /**
      * 크리에이터가 받은 사인 요청 거부
+     * Todo
      */
     @Transactional
-    public void rejectSignRequest(Long creatorId, Long signRequestId){
-
-        SignRequest signRequest = signRequestRepository.findById(signRequestId).orElseThrow(
-                ()-> new NotFoundException("찾을 수 없는 요청입니다.")
-        );
-
+    public void rejectSignRequest(Long creatorId, Long signRequestId) {
         Member creator = memberRepository.getReferenceById(creatorId);
+        findPendingRequestForUpdate(creator, signRequestId).changeStatus(Status.REJECT);
+    }
 
-        // 이 요청을 처리할 크리에이터와 거부할 사인 요청의 크리에이터가 같은지 확인
-        if(!signRequest.isEqualsCreator(creator)){
+    private SignRequest findPendingRequestForUpdate(Member creator, Long signRequestId) {
+        return requirePendingRequest(creator, signRequestRepository.findByIdForUpdate(signRequestId));
+    }
+
+    private SignRequest requirePendingRequest(Member creator, Optional<SignRequest> request) {
+        SignRequest signRequest = request.orElseThrow(
+                () -> new NotFoundException("찾을 수 없는 요청입니다.")
+        );
+        if (!signRequest.isCreator(creator)) {
             throw new ForbiddenException("처리할 권한이 없습니다.");
         }
-
-        signRequest.changeStatus(Status.REJECT);
+        if (signRequest.getStatus() != Status.PENDING) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 처리된 사인 요청입니다.");
+        }
+        return signRequest;
     }
 
     private Signature findByIdOrElseThrowException(Long signId) {

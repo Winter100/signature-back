@@ -1,4 +1,9 @@
 spring:
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
+
   application:
     name: sign
 
@@ -14,3 +19,9 @@ app:
   jwt:
     access-secret: ${JWT_ACCESS_SECRET_BASE64:}
     refresh-secret: ${JWT_REFRESH_SECRET_BASE64:}
+
+storage:
+  r2:
+    signature-bucket: "${STORAGE_R2_SIGNATURE_BUCKET:false}"
+    signature-access-key-id: "${STORAGE_R2_SIGNATURE_ACCESS_KEY_ID:}"
+    signature-secret-access-key: "${STORAGE_R2_SIGNATURE_SECRET_ACCESS_KEY:}"

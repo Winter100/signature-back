@@ -6,6 +6,7 @@ package com.project.sign.member.dtos;
  */
 public record PlaySummaryResponse(
         Long signRequestCount,
-        Long savedSignCount
+        Long savedSignCount,
+        Long receivedSignRequestCount
 ) {
 }

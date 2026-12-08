@@ -20,6 +20,7 @@ public class AuthController {
     public static final String LOGIN_PATH = "/api/v1/auth/login";
     public static final String REGISTER_PATH = "/api/v1/auth/register";
     public static final String REFRESH_PATH = "/api/v1/auth/refresh";
+    public static final String LOGOUT_PATH = REFRESH_PATH + "/logout";
     private static final String REFRESH_COOKIE_NAME = "refreshToken";
 
     private final AuthService authService;
@@ -34,23 +35,35 @@ public class AuthController {
     @PostMapping(path = LOGIN_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<AuthResult> login(@Valid @RequestBody LoginRequest request) {
         AuthService.LoginResult result = authService.login(request.email(), request.password());
-        ResponseCookie refreshCookie = ResponseCookie.from(REFRESH_COOKIE_NAME, result.refreshToken())
-                .httpOnly(true)
-                .secure(secureRefreshCookie)
-                .sameSite(secureRefreshCookie ? "None" : "Lax")
-                .path(REFRESH_PATH)
+        ResponseCookie refreshCookie = refreshCookie(result.refreshToken())
                 .maxAge(result.response().refreshExpiresIn())
                 .build();
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, refreshCookie.toString())
                 .cacheControl(CacheControl.noStore())
-                .body(AuthResult.from(result.response()));
+                .body(AuthResult.from(result.response(), result.simpleMember()));
     }
 
     @PostMapping(REGISTER_PATH)
     ResponseEntity<RegisterResponse> register(@Valid @RequestBody RegisterRequest request) {
         Long memberId = authService.register(request.email(), request.password(), request.nickname());
         return ResponseEntity.status(HttpStatus.CREATED).body(new RegisterResponse(memberId));
+    }
+
+    @PostMapping(path = LOGOUT_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
+    ResponseEntity<Void> logout() {
+        return ResponseEntity.noContent()
+                .header(HttpHeaders.SET_COOKIE, refreshCookie("").maxAge(0).build().toString())
+                .cacheControl(CacheControl.noStore())
+                .build();
+    }
+
+    private ResponseCookie.ResponseCookieBuilder refreshCookie(String value) {
+        return ResponseCookie.from(REFRESH_COOKIE_NAME, value)
+                .httpOnly(true)
+                .secure(secureRefreshCookie)
+                .sameSite(secureRefreshCookie ? "None" : "Lax")
+                .path(REFRESH_PATH);
     }
 
     @PostMapping(path = REFRESH_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)

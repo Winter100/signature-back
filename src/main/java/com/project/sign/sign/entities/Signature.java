@@ -12,6 +12,7 @@ import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * 시그니처
@@ -38,13 +39,18 @@ public class Signature {
     @Version
     private Long version;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "creator_id", nullable = false)
-    private Member creator;
+    @Column(name = "creator_id", nullable = false, updatable = false)
+    private Long creatorId;
+
+    @Column(name = "creator_nickname", updatable = false)
+    private String creatorNickname;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "owner_id", nullable = false)
     private Member owner;
+
+    @Column(name = "nickname", nullable = false, updatable = false)
+    private String recipientNickname;
 
     @CreationTimestamp
     private Instant createdAt;
@@ -54,19 +60,26 @@ public class Signature {
     private Instant deletedAt;
 
     @JdbcTypeCode(SqlTypes.JSON)
-    @Column(columnDefinition = "jsonb", nullable = false)
+    @Column(columnDefinition = "jsonb")
     private List<Point> drawing_path;
 
     private String message;
+
+    @Column(columnDefinition = "text")
     private String signImage;
+
+    @Column(name = "sign_image_key", unique = true)
+    private UUID imageKey;
     private String description;
 
     private boolean publicStatus;
 
-    public Signature(String message, Member creator, Member owner, String image, List<Point> path){
+    public Signature(String recipientNickname, String message, Member creator, Member owner, String image, List<Point> path) {
+        this.recipientNickname = recipientNickname;
         this.message = message;
         this.publicStatus = false;
-        this.creator = creator;
+        this.creatorId = creator.getId();
+        this.creatorNickname = creator.getNickname();
         this.owner = owner;
         this.signImage = image;
         this.drawing_path = path;
@@ -77,6 +90,12 @@ public class Signature {
      * 1. 공개 여부 수정
      * 2. 제목 및 설명 수정 (사인은 수정 불가)
      */
+
+    public static Signature gift(String nickname, String message, Member creator, Member owner, UUID imageKey) {
+        Signature signature = new Signature(nickname, message, creator, owner, null, List.of());
+        signature.imageKey = imageKey;
+        return signature;
+    }
 
     public void changePublicStatus(boolean status){
         this.publicStatus = status;

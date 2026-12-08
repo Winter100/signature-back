@@ -13,6 +13,8 @@ import jakarta.persistence.UniqueConstraint;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.OnDelete;
+import org.hibernate.annotations.OnDeleteAction;
 
 @Entity
 @Table(name = "member_creator_platforms",
@@ -32,6 +34,7 @@ public class MemberCreatorPlatform {
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "platform_id", nullable = false)
+    @OnDelete(action = OnDeleteAction.CASCADE)
     private Platform platform;
 
     public MemberCreatorPlatform(Member creator, Platform platform){

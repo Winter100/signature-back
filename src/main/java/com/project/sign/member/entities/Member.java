@@ -35,7 +35,7 @@ public class Member {
     @Column(nullable = false)
     private String hashPassword;
 
-    @Column(nullable = false, unique = true)
+    @Column(nullable = false)
     private String nickname;
 
     private UUID profileImageKey;
@@ -92,7 +92,10 @@ public class Member {
         }
     }
     // 이메일이 같은지 검증 메서드
-    // Role 변경 메서드
+    public void promoteToCreator() {
+        this.role = Role.CREATOR;
+    }
+
     // 사인 신청 허용 여부 변경 메서드
 
 }

@@ -2,8 +2,9 @@ package com.project.sign.sign.controller;
 
 import com.project.sign.security.TokenUtil;
 import com.project.sign.sign.dtos.*;
-import com.project.sign.sign.entities.SignRequest;
+import com.project.sign.sign.entities.Status;
 import com.project.sign.sign.service.SignService;
+import com.project.sign.storage.service.SignatureImageStorage;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
@@ -21,12 +22,27 @@ public class SignController {
 
     public static final String SIGN_PATH = "/api/v1/sign";
     public static final String SIGN_ID_PATH = SIGN_PATH + "/{id}";
-    public static final String SIGN_GIFT = SIGN_PATH + "/gift/{id}";
+    public static final String SIGN_LIST = SIGN_PATH + "/gift";
     public static final String SIGN_REQUEST = SIGN_PATH + "/request";
+    public static final String SIGN_GIFT = SIGN_REQUEST + "/{requestId}/gift";
     public static final String SIGN_REQUEST_LIST = SIGN_REQUEST + "/fan";
     public static final String SIGN_REQUEST_CREATOR = SIGN_REQUEST + "/{id}";
 
     private final SignService signService;
+    private final SignatureImageStorage signatureImages;
+
+    @GetMapping(path = SIGN_ID_PATH + "/image")
+    public ResponseEntity<byte[]> getOwnedImage(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") Long id) {
+        return signatureImages.read(TokenUtil.parseId(jwt), id).response();
+    }
+
+    @GetMapping(path = SIGN_REQUEST_CREATOR + "/today")
+    public ResponseEntity<TodaySignRequestResponse> findTodayRequest(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable("id") Long creatorId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(signService.findTodayRequest(TokenUtil.parseId(jwt), creatorId));
+    }
 
     /**
      * - 사인 요청
@@ -44,92 +60,72 @@ public class SignController {
     }
 
     /**
-     * - 크리에이터가 받은 사인 요청 리스트 조회
-     */
-    @GetMapping(path = SIGN_REQUEST)
-    public ResponseEntity<List<SignRequest>> findAllByCreatorId(
-            @AuthenticationPrincipal Jwt jwt,
-            @Valid @RequestBody StatusRequest req
-    ) {
-        Long creatorId = TokenUtil.parseId(jwt);
-
-        return ResponseEntity.ok().body(signService.findAllByCreatorId(creatorId, req.status()));
-    }
-
-    /**
-     * - 요청한 사인 요청 목록 조회
-     */
-    @GetMapping(path = SIGN_REQUEST_LIST)
-    public ResponseEntity<List<SignatureRequestResponseDto>> findAllByFanRequestSignList(
-            @AuthenticationPrincipal Jwt jwt
-    ){
-        Long fanId = TokenUtil.parseId(jwt);
-
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(signService.findAllSignRequest(fanId));
-    }
-
-    /**
      * - 크리에이터 -> 팬에게 사인 선물
      */
     @PostMapping(path = SIGN_GIFT)
     public ResponseEntity<Void> signGift(
             @AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody SignGiftRequest signGiftRequest,
-            @PathVariable("id") Long fanId
+            @PathVariable("requestId") Long requestId
     ) {
-        Long creatorId = TokenUtil.parseId(jwt);
-
+        signService.gift(signGiftRequest, TokenUtil.parseId(jwt), requestId);
         return ResponseEntity.noContent().build();
     }
 
     /**
-     * 자신이 보관중인 사인 선물
+     * - 크리에이터가 받은 사인 요청 조회
+     * Todo 사인 요청 전용 dto 생성하기
      */
-    // Todo 보관중인 사인 선물 완성하기
-//    @PostMapping()
+    @GetMapping(path = SIGN_REQUEST)
+    public ResponseEntity<List<SignatureRequestResponseCreatorDto>> findAllByCreatorRequestSignList(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam("status") Status status
+    ) {
+        Long creatorId = TokenUtil.parseId(jwt);
+
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(signService.findAllByCreatorRequestSignList(creatorId, status));
+    }
+
+    /**
+     * - 유저가 요청한 사인 요청 조회
+     */
+    @GetMapping(path = SIGN_REQUEST_LIST)
+    public ResponseEntity<List<SignatureRequestResponseFanDto>> findAllByFanRequestSignList(
+            @AuthenticationPrincipal Jwt jwt
+    ){
+        Long fanId = TokenUtil.parseId(jwt);
+
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(signService.findAllByFanRequestSignList(fanId));
+    }
 
     /**
      * - 유저가 보관중인 사인 리스트 조회
      */
-    public ResponseEntity<List<SignatureResponse>> findAllSignatureByOwnerId(
+    @GetMapping(path = SIGN_LIST)
+    public ResponseEntity<List<StoredSignatureResponse>> findAllSignatureByOwnerId(
             @AuthenticationPrincipal Jwt jwt
-    ) {
+) {
         Long ownerId = TokenUtil.parseId(jwt);
 
-        return ResponseEntity.ok().body(signService.findAllSignatureByOwnerId(ownerId));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(signService.findAllSignatureByOwnerId(ownerId));
     }
 
 
     /**
      * - 사인 상세 조회
-     *
+     * Todo
      */
-//    @GetMapping(path = SIGN_ID_PATH)
-//    public ResponseEntity<SignatureResponse> findById(
-//            @AuthenticationPrincipal Jwt jwt,
-//            @PathVariable("id") Long signId) {
-//        Long authorId = TokenUtil.parseId(jwt);
-//        return ResponseEntity.ok(signService.findById(signId, authorId));
-//    }
 
     /**
      * - 사인 생성
-     * <p>
      * - 유저가 사인을 생성해 둘 수 있음
      * - 크리에이터, 유저 누구나 가능
-     *
+     * Todo
      */
-//    @PostMapping(path = SIGN_PATH)
-//    public ResponseEntity<Void> create(
-//            @Valid @RequestBody SignatureRequest signature,
-//            @AuthenticationPrincipal Jwt jwt
-//    ) {
-//        Long memberId = TokenUtil.parseId(jwt);
-//        signService.create(signature, memberId);
-//
-//        return ResponseEntity.noContent().build();
-//    }
+
 
     /**
      * - 사인 수정
@@ -159,11 +155,4 @@ public class SignController {
 
         return ResponseEntity.noContent().build();
     }
-
-    /**
-     * - 사인 선물
-     */
-//    @PostMapping(path = SIGN_GIFT)
-//    public ResponseEntity<Void> gift() {
-//    }
 }

@@ -1,9 +1,15 @@
 package com.project.sign.member.service;
 
+import com.project.sign.member.dtos.CreatorApplyRequest;
+import com.project.sign.member.dtos.CreatorApplyResponse;
+import com.project.sign.member.dtos.CreatorPlatformResponse;
+import com.project.sign.member.entities.ApplyStatus;
+import com.project.sign.member.entities.CreatorApply;
 import com.project.sign.member.entities.Member;
 import com.project.sign.member.entities.MemberCreatorPlatform;
 import com.project.sign.member.entities.Platform;
 import com.project.sign.member.entities.Role;
+import com.project.sign.member.repository.CreatorApplyRepository;
 import com.project.sign.member.repository.MemberCreatorPlatformRepository;
 import com.project.sign.member.repository.MemberRepository;
 import com.project.sign.member.repository.PlatformRepository;
@@ -18,9 +24,10 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class CreatorService {
-    private final MemberRepository members;
+    private final MemberRepository memberRepository;
     private final PlatformRepository platformRepository;
     private final MemberCreatorPlatformRepository memberCreatorPlatformRepository;
+    private final CreatorApplyRepository creatorApplyRepository;
 
     /**
      * 크리에이터가 사인 요청 받을지 말지 변경
@@ -32,30 +39,94 @@ public class CreatorService {
 
     /**
      * 크리에이터 플랫폼 설정
-     * 항상 제거하고 다시 만들기
      */
     @Transactional
     public void changePlatform(Long creatorId, List<Long> platformsId) {
 
         Member creator = lockCreator(creatorId);
 
+        List<Long> platformIds = platformsId.stream().distinct().toList();
+        List<Platform> platforms = platformIds.isEmpty() ? List.of() : platformRepository.findSelectedForRead(platformIds);
+        if (platforms.size() != platformIds.size()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "존재하지 않는 플랫폼이 포함되어 있습니다.");
+        }
+
         memberCreatorPlatformRepository.deleteAllByMemberId(creatorId);
+        memberCreatorPlatformRepository.saveAll(platforms.stream()
+                .map(platform -> new MemberCreatorPlatform(creator, platform))
+                .toList());
+    }
 
-        List<MemberCreatorPlatform> items = platformsId.stream()
-                .distinct()
-                .map(value -> new MemberCreatorPlatform(creator, platformRepository.getReferenceById(value)))
-                .toList();
+    /**
+     * 크리에이터 신청
+     */
+    @Transactional
+    public void creatorApply(Long memberId, CreatorApplyRequest req) {
+        Member applicant = lockApplicant(memberId);
+        creatorApplyRepository.findFirstByMemberIdOrderByCreatedAtDescIdDesc(memberId).ifPresent(latest -> {
+            if (latest.getStatus() != ApplyStatus.REJECTED || latest.getRejectionAcknowledgedAt() == null) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "현재 새 크리에이터 신청을 할 수 없습니다.");
+            }
+        });
+        creatorApplyRepository.save(new CreatorApply(applicant, req.name(), req.homepage(), req.email()));
+    }
 
-        memberCreatorPlatformRepository.saveAll(items);
+    /**
+     * 크리에이터 신청 여부 조회
+     */
+    @Transactional(readOnly = true)
+    public CreatorApplyResponse findCreatorApply(Long memberId) {
+        return creatorApplyRepository.findFirstByMemberIdOrderByCreatedAtDescIdDesc(memberId)
+                .map(this::applicationResponse)
+                .orElseGet(() -> new CreatorApplyResponse(null));
+    }
+
+    @Transactional
+    public CreatorApplyResponse acknowledgeRejection(Long memberId, Long applicationId) {
+        lockApplicant(memberId);
+        CreatorApply latest = creatorApplyRepository.findFirstByMemberIdOrderByCreatedAtDescIdDesc(memberId)
+                .filter(record -> record.getId().equals(applicationId) && record.getStatus() == ApplyStatus.REJECTED)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "확인할 수 있는 최신 거절 신청이 없습니다."));
+        latest.acknowledgeRejection();
+        return applicationResponse(latest);
+    }
+
+    private CreatorApplyResponse applicationResponse(CreatorApply application) {
+        return new CreatorApplyResponse(new CreatorApplyResponse.Application(
+                application.getId(), application.getStatus(), application.getCreatedAt(),
+                application.getRejectionAcknowledgedAt() != null));
+    }
+
+    private Member lockApplicant(Long memberId) {
+        Member member = memberRepository.findActiveByIdForUpdate(memberId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "유저를 찾을 수 없습니다."));
+        if (member.getRole() != Role.USER) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "일반 회원만 크리에이터 신청을 처리할 수 있습니다.");
+        }
+        return member;
     }
 
     @Transactional(readOnly = true)
-    public List<Platform> findAllPlatform() {
-        return platformRepository.findAll();
+    public List<CreatorPlatformResponse> findAllPlatform() {
+        return platformRepository.findAllByOrderBySortOrderAscIdAsc().stream()
+                .map(platform -> new CreatorPlatformResponse(platform.getId(), platform.getValue()))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public CreatorPlatformResponse.Selection findMyPlatforms(Long creatorId) {
+        requireCreator(memberRepository.findById(creatorId)
+                .filter(member -> member.getDeletedAt() == null)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "유저를 찾을 수 없습니다.")));
+        List<Long> platformIds = memberCreatorPlatformRepository.findByMember_IdIn(List.of(creatorId)).stream()
+                .map(link -> link.getPlatform().getId())
+                .sorted()
+                .toList();
+        return new CreatorPlatformResponse.Selection(platformIds);
     }
 
     private Member lockCreator(Long memberId) {
-        return requireCreator(members.findActiveByIdForUpdate(memberId)
+        return requireCreator(memberRepository.findActiveByIdForUpdate(memberId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "유저를 찾을 수 없습니다.")));
     }
 

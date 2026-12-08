@@ -1,8 +1,10 @@
 package com.project.sign.auth.dto;
 
-public record AuthResult(String accessToken, Long expiresIn) {
+import com.project.sign.member.dtos.SimpleMemberResponse;
 
-    public static AuthResult from(LoginResponse loginResponse){
-        return new AuthResult(loginResponse.accessToken(), loginResponse.expiresIn());
+public record AuthResult(String accessToken, Long expiresIn, SimpleMemberResponse simpleMember) {
+
+    public static AuthResult from(LoginResponse loginResponse, SimpleMemberResponse simpleMember) {
+        return new AuthResult(loginResponse.accessToken(), loginResponse.expiresIn(), simpleMember);
     }
 }

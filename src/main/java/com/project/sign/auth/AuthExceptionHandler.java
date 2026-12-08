@@ -38,7 +38,7 @@ class AuthExceptionHandler {
         if (!(exception instanceof DuplicateKeyException) && !isUniqueConstraintViolation(exception)) {
             throw exception;
         }
-        return problem(HttpStatus.CONFLICT, "MEMBER_ALREADY_EXISTS", "이미 사용 중인 이메일 또는 닉네임입니다.");
+        return problem(HttpStatus.CONFLICT, "MEMBER_ALREADY_EXISTS", "이미 사용 중인 이메일입니다.");
     }
 
     private static boolean isUniqueConstraintViolation(Throwable exception) {

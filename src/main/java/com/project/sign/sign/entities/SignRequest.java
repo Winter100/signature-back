@@ -8,6 +8,7 @@ import lombok.NoArgsConstructor;
 import org.hibernate.annotations.CreationTimestamp;
 
 import java.time.Instant;
+import java.time.LocalDate;
 
 /**
  * 유저가 크리에이터 에게 사인을 요청 하는 엔티티
@@ -20,6 +21,14 @@ import java.time.Instant;
  * - 요청일
  */
 @Entity
+@Table(
+        uniqueConstraints = {
+                @UniqueConstraint(
+                        name = "uk_fan_id_creator_id_request_at",
+                        columnNames = {"fan_id", "creator_id", "request_at"}
+                )
+        }
+)
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Getter
 public class SignRequest {
@@ -39,9 +48,15 @@ public class SignRequest {
     @CreationTimestamp
     private Instant createdAt;
 
+    @Column(name = "request_at")
+    private LocalDate requestAt;
+
     private String nickname;
-    private String cheerLetter;
-    private String fanLetter;
+    @Column(name = "sign_inscription")
+    private String signInscription;
+
+    @Column(name = "message_to_creator")
+    private String messageToCreator;
 
     @Column(nullable = false)
     @Enumerated(EnumType.STRING)
@@ -51,22 +66,24 @@ public class SignRequest {
             Member fan,
             Member creator,
             String nickname,
-            String cheerLetter,
-            String fanLetter
+            String signInscription,
+            String messageToCreator,
+            LocalDate requestAt
     ) {
         this.fan = fan;
         this.creator = creator;
         this.nickname = nickname;
-        this.cheerLetter = cheerLetter;
-        this.fanLetter = fanLetter;
+        this.signInscription = signInscription;
+        this.messageToCreator = messageToCreator;
         this.status = Status.PENDING;
+        this.requestAt = requestAt;
     }
 
     public void changeStatus(Status status){
         this.status = status;
     }
 
-    public boolean isEqualsCreator(Member creator){
+    public boolean isCreator(Member creator){
         return this.creator.getId().equals(creator.getId());
     }
 }

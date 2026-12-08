@@ -1,31 +1,56 @@
 package com.project.sign.sign.repository;
 
-import com.project.sign.sign.dtos.SignatureRequestResponseDto;
+import com.project.sign.member.entities.Member;
 import com.project.sign.sign.entities.SignRequest;
 import com.project.sign.sign.entities.Status;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 
 public interface SignRequestRepository extends JpaRepository<SignRequest, Long> {
 
-    List<SignRequest> findAllByCreatorIdAndStatus(Long creatorId, Status status);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from SignRequest s where s.id = :id")
+    Optional<SignRequest> findByIdForUpdate(Long id);
+
+    @Query(value = """
+            select s from SignRequest s
+            join fetch s.fan
+            join fetch s.creator
+            where s.creator.id = :creatorId
+            and s.status = :status
+            order by s.createdAt asc, s.id desc
+            """)
+    List<SignRequest> findAllByCreatorRequestSignList(Long creatorId, Status status);
+
+    Optional<SignRequest> findByFan_IdAndCreator_IdAndRequestAt(Long fanId, Long creatorId, LocalDate requestAt);
 
 
     @Query(value = """
-            select new com.project.sign.sign.dtos.SignatureRequestResponseDto(
-            s.id,
-            fan.id, fan.nickname, fan.profileImage,
-            creator.id, creator.nickname, creator.profileImage,
-            s.nickname, s.cheerLetter, s.fanLetter,
-            s.status, s.createdAt
-            )
-            from SignRequest s
-            join s.fan fan
-            join s.creator creator
-            where fan.id = :fanId
-            order by s.createdAt asc, s.id desc
+            select s from SignRequest s
+            join fetch s.fan
+            join fetch s.creator
+            where s.fan.id = :fanId
+            and s.status = :status
+            order by s.createdAt desc, s.id desc
             """)
-    List<SignatureRequestResponseDto> findAllByRequestList(Long fanId);
+    List<SignRequest> findAllByFanRequestSignList(Long fanId, Status status);
+
+    @Modifying
+    @Query(value = """
+                insert into SignRequest
+                    (fan, creator, nickname, signInscription, messageToCreator, requestAt, status, createdAt)
+                values
+                    (:fan, :creator, :nickname, :signInscription, :messageToCreator, :requestAt, :status , instant)
+                on conflict (fan, creator, requestAt) do nothing
+            """)
+    int insertIfAbsent(Member fan, Member creator, String nickname,
+                       String signInscription, String messageToCreator, LocalDate requestAt,
+                       Status status);
 }

@@ -1,29 +1,41 @@
 package com.project.sign.member.repository;
 
+import com.project.sign.member.entities.ApplyStatus;
 import com.project.sign.member.entities.CreatorApply;
+import com.project.sign.member.entities.Role;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
 public interface CreatorApplyRepository extends JpaRepository<CreatorApply, Long> {
 
-    Boolean existsByMemberId(Long memberId);
+    Optional<CreatorApply> findFirstByMemberIdOrderByCreatedAtDescIdDesc(Long memberId);
 
+    @Query("""
+            select new com.project.sign.member.repository.CreatorApplyRepository$SummaryRow(
+                application.id, application.name, member.nickname, member.profileImageKey,
+                member.role, application.status, application.createdAt)
+            from CreatorApply application
+            left join application.member member on member.deletedAt is null
+            where application.status = :status
+            order by application.createdAt desc, application.id desc
+            """)
+    List<SummaryRow> findSummariesByStatus(@Param("status") ApplyStatus status);
 
-    @Modifying
-    @Query(value = """
-            insert into creator_apply
-                  (member_id, name, created_at, homepage, email, status)
-            values
-                  (:memberId,:name, CURRENT_TIMESTAMP, :homepage, :email, :applyStatus)
-            on conflict (member_id) do nothing
-            """, nativeQuery = true)
-    void insertCreatorApply(
-            @Param("memberId") Long memberId,
-            @Param("name") String name,
-            @Param("homepage") String homepage,
-            @Param("email") String email,
-            @Param("applyStatus") String applyStatus
-    );
+    record SummaryRow(
+            Long id, String name, String currentNickname, UUID profileImageKey, Role currentRole, ApplyStatus status, Instant createdAt
+    ) {
+    }
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select application from CreatorApply application where application.id = :id")
+    Optional<CreatorApply> findByIdForUpdate(@Param("id") Long id);
+
 }

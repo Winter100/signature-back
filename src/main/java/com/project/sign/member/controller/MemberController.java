@@ -8,7 +8,6 @@ import com.project.sign.storage.service.MemberImageStorage;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
@@ -23,7 +22,6 @@ public class MemberController {
     public static final String MEMBER_PATH = "/api/v1/member";
     public static final String MEMBER_SIMPLE = MEMBER_PATH + "/simple";
     public static final String MEMBER_SUMMARY = MEMBER_PATH + "/summary";
-    public static final String CREATOR = MEMBER_PATH + "/creator";
     public static final String ALLOW_CREATOR_PATH = MEMBER_PATH + "/allow/creators";
     public static final String PROFILE_PATH = MEMBER_PATH + "/profile";
     public static final String PUBLIC_PROFILE_IMAGE = MemberImageUrls.PROFILE_PATH + "/{key}";
@@ -85,32 +83,4 @@ public class MemberController {
     public ResponseEntity<List<AllowSignCreatorResponse>> findAllByAllowSignCreator() {
         return ResponseEntity.ok(memberService.findAllByAllowSignCreator());
     }
-
-    /**
-     * 크리에이터 신청
-     * 멤버에서 크리에이터가 되기 위해 신청
-     */
-    @PreAuthorize("hasRole('USER')")
-    @PostMapping(path = CREATOR)
-    public ResponseEntity<Void> creatorApply(
-            @AuthenticationPrincipal Jwt jwt,
-            @Valid @RequestBody CreatorApplyRequest req
-    ) {
-        memberService.creatorApply(TokenUtil.parseId(jwt), req);
-
-        return ResponseEntity.noContent().build();
-    }
-
-    /**
-     * 크리에이터 신청 여부 조회
-     */
-    @PreAuthorize("hasRole('USER')")
-    @GetMapping(path = CREATOR)
-    public ResponseEntity<Boolean> findCreatorApply(
-            @AuthenticationPrincipal Jwt jwt
-    ) {
-        return ResponseEntity.ok(memberService.findCreatorApply(TokenUtil.parseId(jwt)));
-    }
-
-
 }

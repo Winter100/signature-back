@@ -1,0 +1,2 @@
+ALTER TABLE members
+    ADD COLUMN creator_verified BOOLEAN NOT NULL DEFAULT FALSE;

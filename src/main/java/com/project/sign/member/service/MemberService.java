@@ -2,10 +2,9 @@ package com.project.sign.member.service;
 
 import com.project.sign.member.MemberImageUrls;
 import com.project.sign.member.dtos.*;
-import com.project.sign.member.entities.ApplyStatus;
 import com.project.sign.member.entities.Member;
+import com.project.sign.member.entities.MemberCreatorPlatform;
 import com.project.sign.member.entities.Role;
-import com.project.sign.member.repository.CreatorApplyRepository;
 import com.project.sign.member.repository.MemberCreatorPlatformRepository;
 import com.project.sign.member.repository.MemberRepository;
 import com.project.sign.storage.service.MemberImageStorage;
@@ -19,7 +18,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.sql.SQLException;
 import java.util.List;
-import java.util.Set;
+import java.util.Comparator;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -29,7 +28,6 @@ public class MemberService {
 
     private final MemberRepository memberRepository;
     private final MemberCreatorPlatformRepository creatorPlatforms;
-    private final CreatorApplyRepository creatorApplyRepository;
     private final MemberImageStorage images;
     private final TransactionTemplate transactions;
     private final MemberImageUrls imageUrls;
@@ -53,13 +51,16 @@ public class MemberService {
         }
         List<Long> creatorIds = creators.stream().map(Member::getId).toList();
         var platformsByMemberId = creatorPlatforms.findByMember_IdIn(creatorIds).stream()
-                .collect(Collectors.groupingBy(platform -> platform.getMember().getId(),
-                        Collectors.mapping(link -> link.getPlatform().getValue(), Collectors.toUnmodifiableSet())));
+                .sorted(Comparator.comparingInt((MemberCreatorPlatform link) ->
+                                link.getPlatform().getSortOrder())
+                        .thenComparing(link -> link.getPlatform().getId()))
+                .collect(Collectors.groupingBy(link -> link.getMember().getId(),
+                        Collectors.mapping(link -> link.getPlatform().getValue(), Collectors.toUnmodifiableList())));
 
         return creators.stream()
                 .map(member -> new AllowSignCreatorResponse(
                         member.getId(), member.getNickname(), imageUrls.profile(member.getProfileImageKey()), member.getRole(),
-                        platformsByMemberId.getOrDefault(member.getId(), Set.of())))
+                        platformsByMemberId.getOrDefault(member.getId(), List.of())))
                 .toList();
     }
 
@@ -85,29 +86,6 @@ public class MemberService {
                 member.getCreatedAt(),
                 member.getUpdatedAt()
         );
-    }
-
-    /**
-     * 크리에이터 신청
-     */
-    @Transactional
-    public void creatorApply(Long memberId, CreatorApplyRequest req) {
-
-        creatorApplyRepository.insertCreatorApply(
-                memberId,
-                req.name(),
-                req.homepage(),
-                req.email(),
-                ApplyStatus.PENDING.name()
-        );
-    }
-
-    /**
-     * 크리에이터 신청 여부 조회
-     */
-    @Transactional(readOnly = true)
-    public Boolean findCreatorApply(Long memberId) {
-        return creatorApplyRepository.existsByMemberId(memberId);
     }
 
     public SimpleMemberResponse updateProfile(Long memberId, UpdateProfileRequest request) {
