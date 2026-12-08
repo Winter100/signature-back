@@ -1,9 +1,9 @@
 spring:
   datasource:
-    url: jdbc:h2:mem:test
-    driver-class-name: org.h2.Driver
-    username: sa
-    password:
+    url: "${SPRING_DATASOURCE_URL}"
+    driver-class-name: org.postgresql.Driver
+    username: "${SPRING_DATASOURCE_USERNAME}"
+    password: "${SPRING_DATASOURCE_PASSWORD}"
 
   jpa:
     hibernate:
@@ -21,15 +21,25 @@ spring:
 ---
 spring:
   config:
+    import: "optional:file:./.env[.properties]"
     activate:
       on-profile: "dev & !prod"
 
 app:
   cors:
-    frontend-origin: http://localhost:3000
+    frontend-origin: "${FRONTEND_ORIGIN}"
   auth:
     refresh-cookie-secure: false
   jwt:
-    # Shared temporary keys for local development only.
-    access-secret: ${JWT_ACCESS_SECRET_BASE64:3gjTx2/Ey9Mkhae1xFhv1bQzeX0Aogbgw8PKzNr2IU0=}
-    refresh-secret: ${JWT_REFRESH_SECRET_BASE64:Y+oCX2vzlOjVL75I0a3b97Wl08c4OlA2RV1h9nMY7gI=}
+    access-secret: "${JWT_ACCESS_SECRET_BASE64}"
+    refresh-secret: "${JWT_REFRESH_SECRET_BASE64}"
+
+storage:
+  r2:
+    # S3 API endpoint without a bucket path, e.g. https://<account-id>.r2.cloudflarestorage.com
+    endpoint: "${STORAGE_R2_ENDPOINT:}"
+    # Used to build the endpoint when STORAGE_R2_ENDPOINT is empty.
+    account-id: "${STORAGE_R2_ACCOUNT_ID:}"
+    bucket: "${STORAGE_R2_BUCKET:false}"
+    access-key-id: "${STORAGE_R2_ACCESS_KEY_ID:}"
+    secret-access-key: "${STORAGE_R2_SECRET_ACCESS_KEY:}"
