@@ -25,6 +25,7 @@ public class MemberController {
     public static final String ALLOW_CREATOR_PATH = MEMBER_PATH + "/allow/creators";
     public static final String PROFILE_PATH = MEMBER_PATH + "/profile";
     public static final String PUBLIC_PROFILE_IMAGE = MemberImageUrls.PROFILE_PATH + "/{key}";
+    public static final String PUBLIC_PLATFORM_IMAGE = MemberImageUrls.PLATFORM_PATH + "/{key}";
 
     private final MemberService memberService;
     private final MemberImageStorage images;
@@ -32,6 +33,11 @@ public class MemberController {
     @GetMapping(PUBLIC_PROFILE_IMAGE)
     public ResponseEntity<byte[]> profileImage(@PathVariable("key") UUID key) {
         return images.read(key).response();
+    }
+
+    @GetMapping(PUBLIC_PLATFORM_IMAGE)
+    public ResponseEntity<byte[]> platformImage(@PathVariable("key") UUID key) {
+        return images.readPlatformMark(key).response();
     }
 
     /**

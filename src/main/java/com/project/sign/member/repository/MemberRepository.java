@@ -35,16 +35,18 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
      * 활용 요약
      */
     @Query("""
-            select new com.project.sign.member.dtos.PlaySummaryResponse(
-                (select count(sr) from SignRequest sr where sr.fan.id = m.id and sr.status = com.project.sign.sign.entities.Status.PENDING),
+            select new com.project.sign.member.dtos.PlaySummaryResponse$Counts(
+                (select count(sr) from SignRequest sr where sr.fan.id = m.id and sr.status in (
+                    com.project.sign.sign.entities.Status.PENDING, com.project.sign.sign.entities.Status.REJECT)),
                 (select count(s) from Signature s where s.owner.id = m.id and s.deletedAt is null),
                 (select count(sr) from SignRequest sr
-                    where sr.creator.id = m.id and sr.status = com.project.sign.sign.entities.Status.PENDING)
+                    where sr.creator.id = m.id and sr.status = com.project.sign.sign.entities.Status.PENDING),
+                m.role
             )
             from Member m
             where m.id = :memberId and m.deletedAt is null
             """)
-    Optional<PlaySummaryResponse> getPlaySummary(@Param("memberId") Long memberId);
+    Optional<PlaySummaryResponse.Counts> getPlaySummary(@Param("memberId") Long memberId);
 
     boolean existsByProfileImageKey(UUID key);
     boolean existsByProfileImageKeyAndDeletedAtIsNull(UUID key);

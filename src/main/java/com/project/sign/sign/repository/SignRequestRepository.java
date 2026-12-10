@@ -1,9 +1,11 @@
 package com.project.sign.sign.repository;
 
+import com.project.sign.member.dtos.RecentActivity;
 import com.project.sign.member.entities.Member;
 import com.project.sign.sign.entities.SignRequest;
 import com.project.sign.sign.entities.Status;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
@@ -14,6 +16,24 @@ import java.util.List;
 import java.util.Optional;
 
 public interface SignRequestRepository extends JpaRepository<SignRequest, Long> {
+
+    @Query("""
+            select new com.project.sign.member.dtos.RecentActivity$Source(
+                s.id, case when recipient.deletedAt is null then recipient.nickname else null end, s.createdAt)
+            from SignRequest s join s.creator recipient
+            where s.fan.id = :memberId
+            order by s.createdAt desc, s.id desc
+            """)
+    List<RecentActivity.Source> findRecentOutgoing(Long memberId, Pageable limit);
+
+    @Query("""
+            select new com.project.sign.member.dtos.RecentActivity$Source(
+                s.id, case when sender.deletedAt is null then sender.nickname else null end, s.createdAt)
+            from SignRequest s join s.fan sender
+            where s.creator.id = :memberId
+            order by s.createdAt desc, s.id desc
+            """)
+    List<RecentActivity.Source> findRecentIncoming(Long memberId, Pageable limit);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from SignRequest s where s.id = :id")
@@ -37,10 +57,10 @@ public interface SignRequestRepository extends JpaRepository<SignRequest, Long> 
             join fetch s.fan
             join fetch s.creator
             where s.fan.id = :fanId
-            and s.status = :status
+            and s.status in :statuses
             order by s.createdAt desc, s.id desc
             """)
-    List<SignRequest> findAllByFanRequestSignList(Long fanId, Status status);
+    List<SignRequest> findAllByFanRequestSignList(Long fanId, List<Status> statuses);
 
     @Modifying
     @Query(value = """

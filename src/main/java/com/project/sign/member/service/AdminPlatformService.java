@@ -1,18 +1,24 @@
 package com.project.sign.member.service;
 
 import com.project.sign.member.dtos.CreatorPlatformResponse;
+import com.project.sign.member.MemberImageUrls;
 import com.project.sign.member.entities.Platform;
+import com.project.sign.member.entities.Role;
+import com.project.sign.member.repository.MemberRepository;
 import com.project.sign.member.repository.PlatformRepository;
+import com.project.sign.storage.service.MemberImageStorage;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -20,6 +26,10 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class AdminPlatformService {
     private final PlatformRepository platforms;
+    private final MemberRepository members;
+    private final MemberImageStorage images;
+    private final MemberImageUrls imageUrls;
+    private final TransactionTemplate transactions;
 
     @Transactional(readOnly = true)
     public List<CreatorPlatformResponse> list() {
@@ -42,7 +52,40 @@ public class AdminPlatformService {
 
     @Transactional
     public void delete(Long id) {
-        platforms.delete(findInCatalog(lockCatalog(), id));
+        Platform platform = findInCatalog(lockCatalog(), id);
+        images.schedulePlatformMarkDeletion(platform.getImageKey());
+        platforms.delete(platform);
+    }
+
+    public CreatorPlatformResponse setImage(Long adminId, Long id, UUID key) {
+        requireActiveAdmin(adminId);
+        Platform current = platforms.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "플랫폼을 찾을 수 없습니다."));
+        if (key.equals(current.getImageKey())) return response(current);
+        images.preparePlatformMark(adminId, key);
+        return transactions.execute(status -> {
+            Platform platform = findInCatalog(lockCatalog(), id);
+            if (!key.equals(platform.getImageKey())) {
+                images.attachPlatformMark(adminId, key);
+                images.schedulePlatformMarkDeletion(platform.getImageKey());
+                platform.changeImage(key);
+            }
+            return response(platform);
+        });
+    }
+
+    @Transactional
+    public void removeImage(Long adminId, Long id) {
+        requireActiveAdmin(adminId);
+        Platform platform = findInCatalog(lockCatalog(), id);
+        images.schedulePlatformMarkDeletion(platform.getImageKey());
+        platform.changeImage(null);
+    }
+
+    private void requireActiveAdmin(Long adminId) {
+        if (members.findByIdAndDeletedAtIsNull(adminId).filter(member -> member.getRole() == Role.ADMIN).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "관리자만 플랫폼 마크를 변경할 수 있습니다.");
+        }
     }
 
     @Transactional
@@ -82,6 +125,6 @@ public class AdminPlatformService {
     }
 
     private CreatorPlatformResponse response(Platform platform) {
-        return new CreatorPlatformResponse(platform.getId(), platform.getValue());
+        return new CreatorPlatformResponse(platform.getId(), platform.getValue(), imageUrls.platform(platform.getImageKey()));
     }
 }

@@ -9,6 +9,7 @@ public record AllowSignCreatorResponse(
         String nickname,
         String profileImage,
         Role role,
-        List<String> platforms
+        List<String> platforms,
+        List<CreatorPlatformResponse> platformDetails
 ) {
 }

@@ -17,11 +17,12 @@ import java.util.UUID;
 public interface CreatorApplyRepository extends JpaRepository<CreatorApply, Long> {
 
     Optional<CreatorApply> findFirstByMemberIdOrderByCreatedAtDescIdDesc(Long memberId);
+    long countByStatusAndFirstViewedAtIsNull(ApplyStatus status);
 
     @Query("""
             select new com.project.sign.member.repository.CreatorApplyRepository$SummaryRow(
                 application.id, application.name, member.nickname, member.profileImageKey,
-                member.role, application.status, application.createdAt)
+                member.role, application.status, application.createdAt, application.firstViewedAt)
             from CreatorApply application
             left join application.member member on member.deletedAt is null
             where application.status = :status
@@ -30,12 +31,17 @@ public interface CreatorApplyRepository extends JpaRepository<CreatorApply, Long
     List<SummaryRow> findSummariesByStatus(@Param("status") ApplyStatus status);
 
     record SummaryRow(
-            Long id, String name, String currentNickname, UUID profileImageKey, Role currentRole, ApplyStatus status, Instant createdAt
+            Long id, String name, String currentNickname, UUID profileImageKey, Role currentRole,
+            ApplyStatus status, Instant createdAt, Instant firstViewedAt
     ) {
     }
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select application from CreatorApply application where application.id = :id")
     Optional<CreatorApply> findByIdForUpdate(@Param("id") Long id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select application from CreatorApply application where application.id = :id and application.member.id = :memberId")
+    Optional<CreatorApply> findOwnedByIdForUpdate(Long id, Long memberId);
 
 }

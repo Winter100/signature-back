@@ -98,6 +98,16 @@ public class CreatorController {
     }
 
     @PreAuthorize("hasRole('USER')")
+    @PutMapping(path = CREATOR_PATH + "/{applicationId}/cancel")
+    public ResponseEntity<CreatorApplyResponse> cancelApplication(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long applicationId
+    ) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(creators.cancelApplication(TokenUtil.parseId(jwt), applicationId));
+    }
+
+    @PreAuthorize("hasRole('USER')")
     @PutMapping(path = CREATOR_PATH + "/{applicationId}/acknowledgement")
     public ResponseEntity<CreatorApplyResponse> acknowledgeRejection(
             @AuthenticationPrincipal Jwt jwt,

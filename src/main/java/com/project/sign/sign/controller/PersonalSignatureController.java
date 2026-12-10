@@ -4,7 +4,6 @@ import com.project.sign.security.TokenUtil;
 import com.project.sign.sign.service.PersonalSignatureService;
 import com.project.sign.storage.service.SignatureImageStorage;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
@@ -24,7 +23,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class PersonalSignatureController {
     public record CreateRequest(@NotNull UUID imageKey, Boolean representative, @NotNull JsonNode recording,
-                                @NotBlank @Size(max = 50) String title, @Size(max = 255) String description) {}
+                                @Size(max = 50) String title, @Size(max = 255) String description) {}
+    public record UpdateRequest(@Size(max = 50) String title, @Size(max = 255) String description) {}
     public record Created(Long id) {}
 
     private final PersonalSignatureService signatures;
@@ -50,6 +50,19 @@ public class PersonalSignatureController {
     public Created create(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody CreateRequest request) {
         return new Created(signatures.create(TokenUtil.parseId(jwt), request.imageKey(),
                 Boolean.TRUE.equals(request.representative()), request.recording(), request.title(), request.description()));
+    }
+
+    @PutMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void update(@AuthenticationPrincipal Jwt jwt, @PathVariable Long id,
+                       @Valid @RequestBody UpdateRequest request) {
+        signatures.update(TokenUtil.parseId(jwt), id, request.title(), request.description());
+    }
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@AuthenticationPrincipal Jwt jwt, @PathVariable Long id) {
+        signatures.delete(TokenUtil.parseId(jwt), id);
     }
 
     @PutMapping("/{id}/representative")

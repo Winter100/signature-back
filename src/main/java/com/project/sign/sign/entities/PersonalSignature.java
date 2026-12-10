@@ -47,4 +47,9 @@ public class PersonalSignature {
         this.description = description;
         this.createdAt = Instant.now();
     }
+
+    public void updateMetadata(String title, String description) {
+        this.title = title;
+        this.description = description;
+    }
 }

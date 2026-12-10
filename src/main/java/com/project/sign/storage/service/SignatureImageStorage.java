@@ -61,6 +61,10 @@ public class SignatureImageStorage {
     public MemberImageStorage.Image read(Long ownerId, Long signatureId) {
         UUID key = signatures.findOwnedImageKey(signatureId, ownerId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        return readGiftImage(key);
+    }
+
+    public MemberImageStorage.Image readGiftImage(UUID key) {
         return requireStorage().readPermanent(OBJECT_PREFIX + key);
     }
 

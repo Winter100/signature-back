@@ -9,10 +9,12 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
+import java.util.UUID;
 
 @Repository
 public interface PlatformRepository extends JpaRepository<Platform, Long> {
     List<Platform> findAllByOrderBySortOrderAscIdAsc();
+    boolean existsByImageKey(UUID key);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select platform from Platform platform order by platform.id")

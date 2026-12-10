@@ -4,7 +4,9 @@ import com.jayway.jsonpath.JsonPath;
 import com.project.sign.member.entities.Member;
 import com.project.sign.member.repository.MemberRepository;
 import com.project.sign.sign.entities.SignRequest;
+import com.project.sign.sign.entities.Signature;
 import com.project.sign.sign.repository.SignRequestRepository;
+import com.project.sign.sign.repository.SignatureRepository;
 import com.project.sign.storage.entities.ImageDeletion;
 import com.project.sign.storage.entities.ImagePurpose;
 import com.project.sign.storage.entities.ImageUpload;
@@ -32,6 +34,8 @@ import java.io.ByteArrayOutputStream;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Base64;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -51,6 +55,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -80,6 +85,7 @@ class StorageApiTests {
     @Autowired MockMvc mvc;
     @Autowired MemberRepository members;
     @Autowired SignRequestRepository signRequests;
+    @Autowired SignatureRepository signatures;
     @Autowired ImageUploadRepository uploads;
     @Autowired ImageDeletionRepository deletions;
     @Autowired MemberImageStorage images;
@@ -87,6 +93,79 @@ class StorageApiTests {
     @Autowired JdbcTemplate jdbc;
     @MockitoSpyBean(name = "r2Storage") R2Storage storage;
     @MockitoSpyBean(name = "signatureR2Storage") R2Storage signatureStorage;
+
+    @Test
+    void platformMarkRequiresAdminAndOnlyVerifiedMarksReplaceTheCurrentImage() throws Exception {
+        long adminId = createMember("platform-mark-admin");
+        long creatorId = createMember("platform-mark-creator");
+        jdbc.update("update members set role = 'ADMIN' where id = ?", adminId);
+        jdbc.update("update members set role = 'CREATOR', allow_sign = true where id = ?", creatorId);
+        var admin = jwt().jwt(token -> token.subject(Long.toString(adminId)))
+                .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"));
+        var creator = jwt().jwt(token -> token.subject(Long.toString(creatorId)))
+                .authorities(new SimpleGrantedAuthority("ROLE_CREATOR"));
+        String markRequest = """
+                {"purpose":"PLATFORM_MARK","contentType":"image/png","contentLength":123}
+                """;
+        mvc.perform(post(UPLOADS).with(creator).contentType(MediaType.APPLICATION_JSON).content(markRequest))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(UPLOADS).with(admin).contentType(MediaType.APPLICATION_JSON)
+                        .content(markRequest.replace("123", "524289")))
+                .andExpect(status().isBadRequest());
+        String adminPath = "/api/v1/admin/platforms";
+        String catalog = "/api/v1/member/creator/platforms";
+        int platformId = JsonPath.read(mvc.perform(post(adminPath).with(admin).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"value\":\"Platform mark fixture\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        mvc.perform(put(catalog).with(creator).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"lists\":[%d]}".formatted(platformId)))
+                .andExpect(status().isNoContent());
+        String path = adminPath + "/" + platformId + "/image";
+        String issued = mvc.perform(post(UPLOADS).with(admin).contentType(MediaType.APPLICATION_JSON).content(markRequest))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String key = JsonPath.read(issued, "$.key");
+        String payload = "{\"imageKey\":\"%s\"}".formatted(key);
+        mvc.perform(put(path).with(creator).contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isForbidden());
+        mvc.perform(put(path).with(admin).contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isConflict());
+
+        byte[] image = png();
+        doNothing().when(storage).verifyMetadata(argThat(upload -> upload.getId().toString().equals(key)));
+        doReturn(new MemberImageStorage.Image("image/png", new byte[12]))
+                .doReturn(new MemberImageStorage.Image("image/png", image))
+                .when(storage).readPermanent("staging/" + key);
+        doNothing().when(storage).promote("staging/" + key, "platforms/marks/" + key);
+        doReturn(new MemberImageStorage.Image("image/png", image)).when(storage).readPermanent("platforms/marks/" + key);
+        mvc.perform(post(UPLOADS + "/" + key + "/complete").with(admin)).andExpect(status().isUnprocessableContent());
+        mvc.perform(post(UPLOADS + "/" + key + "/complete").with(admin)).andExpect(status().isOk());
+        String imageUrl = "/api/v1/member/platform-images/" + key;
+        mvc.perform(put(path).with(admin).contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.imageUrl").value(imageUrl));
+        mvc.perform(get(imageUrl)).andExpect(status().isOk()).andExpect(content().bytes(image));
+        mvc.perform(get(catalog)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == " + platformId + ")].imageUrl")
+                        .value(org.hamcrest.Matchers.contains(imageUrl)));
+        mvc.perform(get("/api/v1/member/allow/creators")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == " + creatorId + ")].platformDetails[0].imageUrl")
+                        .value(org.hamcrest.Matchers.contains(imageUrl)));
+        jdbc.update("update members set allow_sign = false where id = ?", creatorId);
+
+        UUID wrongPurpose = upload(adminId, ImagePurpose.PROFILE, true, false);
+        mvc.perform(put(path).with(admin).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"imageKey\":\"%s\"}".formatted(wrongPurpose)))
+                .andExpect(status().isConflict());
+        mvc.perform(get(imageUrl)).andExpect(status().isOk());
+        UUID replacement = upload(adminId, ImagePurpose.PLATFORM_MARK, true, false);
+        doNothing().when(storage).promote("staging/" + replacement, "platforms/marks/" + replacement);
+        mvc.perform(put(path).with(admin).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"imageKey\":\"%s\"}".formatted(replacement)))
+                .andExpect(status().isOk());
+        assertThat(deletions.existsById("platforms/marks/" + key)).isTrue();
+        mvc.perform(get(imageUrl)).andExpect(status().isNotFound());
+        mvc.perform(delete(path).with(admin)).andExpect(status().isNoContent());
+        assertThat(deletions.existsById("platforms/marks/" + replacement)).isTrue();
+    }
 
     @Test
     void signatureUploadAndVerificationUseOnlyThePrivateBucket() throws Exception {
@@ -106,6 +185,129 @@ class StorageApiTests {
                 .andExpect(status().isOk());
         verify(signatureStorage).verifyMetadata(argThat(upload -> upload.getId().toString().equals(key)));
         verify(storage, never()).verifyMetadata(argThat(upload -> upload.getId().toString().equals(key)));
+    }
+
+    @Test
+    void listsSentGiftsAndProtectsDeletedAndPrivateContent() throws Exception {
+        long creator = createMember("sent-gift-creator");
+        long otherCreator = createMember("sent-gift-other");
+        long fan = createMember("sent-gift-fan");
+        jdbc.update("update members set role = 'CREATOR' where id in (?, ?)", creator, otherCreator);
+        Member sender = members.findById(creator).orElseThrow();
+        Member recipient = members.findById(fan).orElseThrow();
+        byte[] png = png();
+        var legacy = signatures.saveAndFlush(new Signature("Card nickname", "Former message", sender, recipient,
+                "data:image/png;base64," + Base64.getEncoder().encodeToString(png), List.of()));
+        UUID key = UUID.randomUUID();
+        var gift = signatures.saveAndFlush(Signature.gift("Another card", "Thank you", sender, recipient, key));
+        signatures.saveAndFlush(new Signature("Personal", null, sender, sender, null, List.of()));
+        jdbc.update("update signature set created_at = current_date where id in (?, ?)", legacy.getId(), gift.getId());
+        String path = "/api/v1/sign/gifts/sent";
+        String latest = path + "/" + gift.getId();
+        String older = path + "/" + legacy.getId();
+        var senderAuth = jwt().jwt(token -> token.subject(Long.toString(creator)));
+        var fanAuth = jwt().jwt(token -> token.subject(Long.toString(fan)));
+        var otherAuth = jwt().jwt(token -> token.subject(Long.toString(otherCreator)));
+
+        mvc.perform(get(path).with(senderAuth).param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalCount").value(2))
+                .andExpect(jsonPath("$.totalPages").value(2))
+                .andExpect(jsonPath("$.items[0].id").value(gift.getId()))
+                .andExpect(jsonPath("$.items[0].fanNickname").value("sent-gift-fan"))
+                .andExpect(jsonPath("$.items[0].imageKey").doesNotHaveJsonPath());
+        mvc.perform(get(path).with(senderAuth).param("page", "1").param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].recipientNickname").value("Card nickname"));
+        mvc.perform(get(path).with(senderAuth).param("size", "51")).andExpect(status().isBadRequest());
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mvc.perform(get(path).with(fanAuth)).andExpect(status().isForbidden());
+        mvc.perform(get(latest).with(otherAuth)).andExpect(status().isNotFound());
+        mvc.perform(get(latest + "/image").with(otherAuth)).andExpect(status().isNotFound());
+        mvc.perform(get(latest).with(senderAuth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("Thank you"));
+
+        doReturn(new MemberImageStorage.Image("image/png", png)).when(signatureStorage).readPermanent("signatures/" + key);
+        mvc.perform(get(latest + "/image").with(senderAuth)).andExpect(status().isOk()).andExpect(content().bytes(png));
+        mvc.perform(get(older + "/image").with(senderAuth)).andExpect(status().isOk()).andExpect(content().bytes(png));
+
+        mvc.perform(delete("/api/v1/sign/" + legacy.getId()).with(fanAuth)).andExpect(status().isNoContent());
+        mvc.perform(get(path).with(senderAuth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalCount").value(2))
+                .andExpect(jsonPath("$.items[1].deleted").value(true));
+        mvc.perform(get(older).with(senderAuth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.hasImage").value(false))
+                .andExpect(jsonPath("$.message").isEmpty());
+        mvc.perform(get(older + "/image").with(senderAuth)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void rejectingRequestsStaysPrivateAndDoesNotResetTheDailyLimit() throws Exception {
+        long fan = createMember("reject-sign-fan");
+        long creator = createMember("reject-sign-creator");
+        long other = createMember("reject-sign-other");
+        jdbc.update("update members set role = 'CREATOR', allow_sign = true where id in (?, ?)", creator, other);
+        var fanAuth = jwt().jwt(token -> token.subject(Long.toString(fan)));
+        var creatorAuth = jwt().jwt(token -> token.subject(Long.toString(creator)));
+        var otherAuth = jwt().jwt(token -> token.subject(Long.toString(other)));
+        String path = "/api/v1/sign/request";
+        String submitPath = path + "/" + creator;
+        String payload = "{\"nickname\":\"Fan\"}";
+        mvc.perform(post(submitPath).with(fanAuth).contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isCreated());
+        Long id = jdbc.queryForObject("select id from sign_request where fan_id = ?", Long.class, fan);
+        String rejection = path + "/" + id + "/reject";
+        String before = mvc.perform(get(path + "/fan").with(fanAuth))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        mvc.perform(put(rejection)).andExpect(status().isUnauthorized());
+        mvc.perform(put(rejection).with(fanAuth)).andExpect(status().isForbidden());
+        mvc.perform(put(rejection).with(otherAuth)).andExpect(status().isForbidden());
+        mvc.perform(put(rejection).with(creatorAuth)).andExpect(status().isNoContent());
+        mvc.perform(put(rejection).with(creatorAuth)).andExpect(status().isConflict());
+        mvc.perform(get(path + "/fan").with(fanAuth)).andExpect(status().isOk()).andExpect(content().string(before));
+        mvc.perform(get("/api/v1/member/summary").with(fanAuth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.signRequestCount").value(1));
+        mvc.perform(get(path).param("status", "PENDING").with(creatorAuth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        mvc.perform(get(path).param("status", "REJECT").with(creatorAuth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(id));
+        mvc.perform(get(submitPath + "/today").with(fanAuth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.request.id").value(id));
+        mvc.perform(post(submitPath).with(fanAuth).contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isCreated());
+        assertThat(jdbc.queryForObject("select count(*) from sign_request where fan_id = ?", Long.class, fan)).isEqualTo(1L);
+
+        jdbc.update("update sign_request set request_at = ? where id = ?",
+                java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).minusDays(1), id);
+        mvc.perform(post(submitPath).with(fanAuth).contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isCreated());
+        assertThat(jdbc.queryForObject("select count(*) from sign_request where fan_id = ?", Long.class, fan)).isEqualTo(2L);
+        jdbc.update("update members set allow_sign = false where id = ?", creator);
+    }
+
+    @Test
+    void onlyOneOfGiftAndRejectionCanWin() throws Exception {
+        long fan = createMember("race-reject-fan");
+        long creator = createMember("race-reject-creator");
+        jdbc.update("update members set role = 'CREATOR' where id = ?", creator);
+        Long id = signRequests.saveAndFlush(new SignRequest(
+                members.findById(fan).orElseThrow(), members.findById(creator).orElseThrow(),
+                "Fan", null, null, java.time.LocalDate.now())).getId();
+        String path = "/api/v1/sign/request/" + id;
+        UUID key = upload(creator, ImagePurpose.SIGNATURE, true, false);
+        doNothing().when(signatureStorage).promote(anyString(), argThat(object -> object.startsWith("signatures/")));
+
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var gift = pool.submit(() -> sendGift(path + "/gift", creator, key).andReturn().getResponse().getStatus());
+            var rejection = pool.submit(() -> mvc.perform(put(path + "/reject")
+                    .with(jwt().jwt(token -> token.subject(Long.toString(creator))))).andReturn().getResponse().getStatus());
+            assertThat(List.of(gift.get(10, TimeUnit.SECONDS), rejection.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(204, 409);
+            String result = jdbc.queryForObject("select status from sign_request where id = ?", String.class, id);
+            assertThat(result).isEqualTo(gift.get() == 204 ? "RESOLVE" : "REJECT");
+            assertThat(signatures.existsByImageKey(key)).isEqualTo(gift.get() == 204);
+        }
     }
 
     @Test
@@ -287,6 +489,10 @@ class StorageApiTests {
                 .andExpect(jsonPath("$.profileImage").value(url));
         String oldObject = "members/profile/" + first;
         updateProfile(owner, first, "profile-owner").andExpect(status().isOk());
+        mvc.perform(get("/api/v1/member/summary").with(jwt().jwt(token -> token.subject(owner.toString()))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.recentActivities[*].type",
+                        org.hamcrest.Matchers.contains("PROFILE_UPDATED", "PROFILE_UPDATED")));
         assertThat(deletions.existsById(oldObject)).isFalse();
         mvc.perform(get(url)).andExpect(status().isOk()).andExpect(content().bytes(bytes));
 
@@ -335,7 +541,13 @@ class StorageApiTests {
         doNothing().when(storage).promote(anyString(), anyString());
         doReturn(new MemberImageStorage.Image("image/png", png())).when(storage).readPermanent(anyString());
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            var first = executor.submit(() -> updateProfile(creator, key, "profile-creator")
+            var first = executor.submit(() -> mvc.perform(put("/api/v1/member/profile")
+                            .with(jwt().jwt(token -> token.subject(subject)))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"profileImageKey":"%s"}
+                                    """.formatted(key)))
+                    .andExpect(jsonPath("$.nickname").value("profile-creator"))
                     .andReturn().getResponse().getStatus());
             var second = executor.submit(() -> updateProfile(creator, key, "profile-creator")
                     .andReturn().getResponse().getStatus());
@@ -444,9 +656,6 @@ class StorageApiTests {
         mvc.perform(post(path).with(ownJwt).contentType(MediaType.APPLICATION_JSON)
                         .content(firstRequest.replace(recording, "null")))
                 .andExpect(status().isBadRequest());
-        mvc.perform(post(path).with(ownJwt).contentType(MediaType.APPLICATION_JSON)
-                        .content(firstRequest.replace("  Practice  ", " ")))
-                .andExpect(status().isBadRequest());
         mvc.perform(post(path).with(otherJwt).contentType(MediaType.APPLICATION_JSON).content(firstRequest))
                 .andExpect(status().isNotFound());
         mvc.perform(post(path).with(ownJwt).contentType(MediaType.APPLICATION_JSON)
@@ -479,6 +688,12 @@ class StorageApiTests {
         mvc.perform(get(path + "/" + firstId + "/image").with(ownJwt)).andExpect(content().bytes(bytes));
 
         mvc.perform(put(path + "/" + secondId + "/representative").with(ownJwt)).andExpect(status().isNoContent());
+        mvc.perform(put(path + "/" + secondId + "/representative").with(ownJwt)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/v1/member/summary").with(ownJwt)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.recentActivities[*].type", org.hamcrest.Matchers.contains(
+                        "REPRESENTATIVE_SIGNATURE_SET", "PERSONAL_SIGNATURE_SAVED_AS_REPRESENTATIVE")));
+        mvc.perform(get("/api/v1/member/summary").with(otherJwt)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.recentActivities").isEmpty());
         mvc.perform(get(path).with(ownJwt)).andExpect(jsonPath("$[0].representative").value(true))
                 .andExpect(jsonPath("$[1].representative").value(false));
         try (var tasks = Executors.newFixedThreadPool(2)) {
@@ -490,6 +705,43 @@ class StorageApiTests {
             right.get(10, TimeUnit.SECONDS);
         }
         mvc.perform(get(path).with(ownJwt)).andExpect(jsonPath("$[?(@.representative == true)]", hasSize(1)));
+
+        String firstPath = path + "/" + firstId;
+        String edit = """
+                {"title": " ", "description": "  Updated draft  "}
+                """;
+        mvc.perform(put(firstPath).with(otherJwt).contentType(MediaType.APPLICATION_JSON).content(edit))
+                .andExpect(status().isNotFound());
+        mvc.perform(delete(firstPath).with(otherJwt)).andExpect(status().isNotFound());
+        mvc.perform(put(firstPath).with(ownJwt).contentType(MediaType.APPLICATION_JSON).content(edit))
+                .andExpect(status().isNoContent());
+        mvc.perform(put(firstPath).with(ownJwt).contentType(MediaType.APPLICATION_JSON).content(edit))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(firstPath).with(ownJwt))
+                .andExpect(jsonPath("$.title").doesNotExist())
+                .andExpect(jsonPath("$.description").value("Updated draft"))
+                .andExpect(jsonPath("$.recording.strokes[0].points[1].time").value(350.0));
+        mvc.perform(get(firstPath + "/image").with(ownJwt)).andExpect(content().bytes(bytes));
+
+        UUID untitled = upload(owner, ImagePurpose.SIGNATURE, true, false);
+        var untitledResult = mvc.perform(post(path).with(ownJwt).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"imageKey":"%s","representative":true,"recording":%s}
+                                """.formatted(untitled, recording)))
+                .andExpect(status().isCreated()).andReturn();
+        Number untitledId = JsonPath.read(untitledResult.getResponse().getContentAsString(), "$.id");
+        String untitledPath = path + "/" + untitledId;
+        mvc.perform(get(untitledPath).with(ownJwt)).andExpect(jsonPath("$.title").doesNotExist());
+        mvc.perform(delete(untitledPath).with(ownJwt)).andExpect(status().isNoContent());
+        mvc.perform(get(untitledPath).with(ownJwt)).andExpect(status().isNotFound());
+        mvc.perform(get(untitledPath + "/image").with(ownJwt)).andExpect(status().isNotFound());
+        mvc.perform(get(path).with(ownJwt)).andExpect(jsonPath("$[?(@.representative == true)]", hasSize(0)));
+        mvc.perform(get("/api/v1/member/summary").with(ownJwt)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.recentActivities.length()").value(5))
+                .andExpect(jsonPath("$.recentActivities[0].type").value("PERSONAL_SIGNATURE_DELETED"))
+                .andExpect(jsonPath("$.recentActivities[1].type").value("PERSONAL_SIGNATURE_SAVED_AS_REPRESENTATIVE"))
+                .andExpect(jsonPath("$.recentActivities[2].type").value("PERSONAL_SIGNATURE_UPDATED"))
+                .andExpect(jsonPath("$.recentActivities[3].type").value("REPRESENTATIVE_SIGNATURE_SET"));
     }
 
     @Test

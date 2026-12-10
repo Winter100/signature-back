@@ -70,7 +70,8 @@ class MemberImageStorageTests {
             }
         };
         var deletions = mock(ImageDeletionRepository.class);
-        var storage = new MemberImageStorage(provider, mock(ImageUploadRepository.class), members, deletions,
+        var storage = new MemberImageStorage(provider, mock(ImageUploadRepository.class), members,
+                mock(com.project.sign.member.repository.PlatformRepository.class), deletions,
                 mock(TransactionTemplate.class));
         String prefix = "members/profile/";
         UUID current = UUID.randomUUID();

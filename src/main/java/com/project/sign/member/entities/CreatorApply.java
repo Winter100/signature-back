@@ -6,6 +6,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 
 @Entity
 @Getter
@@ -36,15 +37,22 @@ public class CreatorApply {
     private String email;
 
     @Column(length = 500)
+    private String introduction;
+
+    private Instant canceledAt;
+    private Instant firstViewedAt;
+
+    @Column(length = 500)
     private String decisionReason;
 
     private Instant rejectionAcknowledgedAt;
 
-    public CreatorApply(Member member, String name, String homepage, String email) {
+    public CreatorApply(Member member, String name, String homepage, String email, String introduction) {
         this.member = member;
         this.name = name;
         this.homepage = homepage;
         this.email = email;
+        this.introduction = introduction;
         this.status = ApplyStatus.PENDING;
         this.createdAt = Instant.now();
     }
@@ -58,5 +66,16 @@ public class CreatorApply {
     public void recordDecision(ApplyStatus decision, String reason) {
         this.status = decision;
         this.decisionReason = reason;
+    }
+
+    public void cancel() {
+        this.status = ApplyStatus.CANCELED;
+        this.canceledAt = Instant.now();
+    }
+
+    public void markViewed() {
+        if (status == ApplyStatus.PENDING && firstViewedAt == null) {
+            firstViewedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        }
     }
 }

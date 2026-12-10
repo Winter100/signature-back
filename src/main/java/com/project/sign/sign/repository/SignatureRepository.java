@@ -1,9 +1,13 @@
 package com.project.sign.sign.repository;
 
+import com.project.sign.member.dtos.RecentActivity;
 import com.project.sign.sign.dtos.SignatureGiftResponse;
+import com.project.sign.sign.dtos.SentGiftPage;
 import com.project.sign.sign.entities.Point;
 import com.project.sign.sign.entities.Signature;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -29,6 +33,35 @@ public interface SignatureRepository extends JpaRepository<Signature, Long> {
     Optional<UUID> findOwnedImageKey(Long signatureId, Long ownerId);
 
     boolean existsByImageKey(UUID imageKey);
+
+    @Query("""
+            select new com.project.sign.member.dtos.RecentActivity$Source(
+                s.id, coalesce(sender.nickname, s.creatorNickname), s.createdAt)
+            from Signature s
+            left join Member sender on sender.id = s.creatorId and sender.deletedAt is null
+            where s.owner.id = :memberId and s.creatorId <> :memberId and s.deletedAt is null
+            order by s.createdAt desc, s.id desc
+            """)
+    List<RecentActivity.Source> findRecentReceived(Long memberId, Pageable limit);
+
+    @Query(value = """
+            select new com.project.sign.sign.dtos.SentGiftPage$Summary(
+                s.id, case when fan.deletedAt is null then fan.nickname else null end,
+                s.recipientNickname, s.createdAt, case when s.deletedAt is not null then true else false end)
+            from Signature s join s.owner fan
+            where s.creatorId = :creatorId and fan.id <> :creatorId
+            order by s.createdAt desc, s.id desc
+            """, countQuery = """
+            select count(s) from Signature s
+            where s.creatorId = :creatorId and s.owner.id <> :creatorId
+            """)
+    Page<SentGiftPage.Summary> findSentGifts(Long creatorId, Pageable pageable);
+
+    @Query("""
+            select s from Signature s
+            where s.id = :signatureId and s.creatorId = :creatorId and s.owner.id <> :creatorId
+            """)
+    Optional<Signature> findSentGift(Long creatorId, Long signatureId);
 
     // 크리에이터가 선물한 모든 사인 조회
     @Query(value = """

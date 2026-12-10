@@ -12,15 +12,19 @@ public final class AdminCreatorApplication {
     }
 
     public record Summary(
-            Long id, String name, String currentNickname, String profileImage, Role currentRole, ApplyStatus status, Instant createdAt
+            Long id, String name, String currentNickname, String profileImage, Role currentRole,
+            ApplyStatus status, Instant createdAt, Instant firstViewedAt
     ) {
     }
 
     public record Detail(
             Long id, String name, String currentNickname, String profileImage, Role currentRole,
             String homepage, String email, ApplyStatus status,
-            Instant createdAt, String decisionReason
+            Instant createdAt, String decisionReason, String introduction, Instant canceledAt, Instant firstViewedAt
     ) {
+    }
+
+    public record UnreadCount(long count) {
     }
 
     public enum Decision {

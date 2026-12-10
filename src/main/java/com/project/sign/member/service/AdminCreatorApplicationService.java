@@ -5,6 +5,9 @@ import com.project.sign.member.dtos.AdminCreatorApplication;
 import com.project.sign.member.entities.ApplyStatus;
 import com.project.sign.member.entities.CreatorApply;
 import com.project.sign.member.entities.Member;
+import com.project.sign.member.entities.MemberActivity;
+import com.project.sign.member.dtos.RecentActivity;
+import com.project.sign.member.repository.MemberActivityRepository;
 import com.project.sign.member.entities.Role;
 import com.project.sign.member.repository.CreatorApplyRepository;
 import com.project.sign.member.repository.MemberRepository;
@@ -21,6 +24,7 @@ import java.util.List;
 public class AdminCreatorApplicationService {
     private final CreatorApplyRepository applications;
     private final MemberRepository members;
+    private final MemberActivityRepository activities;
     private final MemberImageUrls imageUrls;
 
     @Transactional(readOnly = true)
@@ -28,13 +32,25 @@ public class AdminCreatorApplicationService {
         return applications.findSummariesByStatus(status).stream()
                 .map(row -> new AdminCreatorApplication.Summary(
                         row.id(), row.name(), row.currentNickname(), imageUrls.profile(row.profileImageKey()),
-                        row.currentRole(), row.status(), row.createdAt()))
+                        row.currentRole(), row.status(), row.createdAt(), row.firstViewedAt()))
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public AdminCreatorApplication.Detail detail(Long id) {
         return toDetail(applications.findById(id).orElseThrow(this::notFound));
+    }
+
+    @Transactional(readOnly = true)
+    public AdminCreatorApplication.UnreadCount unreadCount() {
+        return new AdminCreatorApplication.UnreadCount(applications.countByStatusAndFirstViewedAtIsNull(ApplyStatus.PENDING));
+    }
+
+    @Transactional
+    public AdminCreatorApplication.Detail markViewed(Long id) {
+        CreatorApply application = applications.findByIdForUpdate(id).orElseThrow(this::notFound);
+        application.markViewed();
+        return toDetail(application);
     }
 
     @Transactional
@@ -53,21 +69,29 @@ public class AdminCreatorApplicationService {
             if (applicant == null) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "신청자를 찾을 수 없습니다.");
             }
-            promoteApplicant(applicant.getId());
+            String nickname = application.getName().strip();
+            if (nickname.isBlank() || nickname.length() > Member.MAX_NICKNAME_LENGTH) {
+                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "신청 이름을 닉네임으로 사용할 수 없습니다.");
+            }
+            promoteApplicant(applicant.getId(), nickname);
         }
 
         String reason = request.reason() == null ? "" : request.reason().strip();
         application.recordDecision(status, reason.isEmpty() ? null : reason);
+        if (status == ApplyStatus.REJECTED && application.getMember() != null
+                && application.getMember().getDeletedAt() == null) {
+            activities.save(new MemberActivity(application.getMember().getId(), RecentActivity.Type.APPLICATION_REJECTED));
+        }
         return toDetail(application);
     }
 
-    private void promoteApplicant(Long memberId) {
+    private void promoteApplicant(Long memberId, String nickname) {
         Member member = members.findActiveByIdForUpdate(memberId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "활성 신청자만 승인할 수 있습니다."));
         if (member.getRole() != Role.USER) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "일반 회원의 신청만 승인할 수 있습니다.");
         }
-        member.promoteToCreator();
+        member.approveCreator(nickname);
     }
 
     private AdminCreatorApplication.Detail toDetail(CreatorApply application) {
@@ -78,7 +102,8 @@ public class AdminCreatorApplicationService {
                 active ? imageUrls.profile(member.getProfileImageKey()) : null,
                 active ? member.getRole() : null,
                 application.getHomepage(), application.getEmail(), application.getStatus(),
-                application.getCreatedAt(), application.getDecisionReason());
+                application.getCreatedAt(), application.getDecisionReason(), application.getIntroduction(),
+                application.getCanceledAt(), application.getFirstViewedAt());
     }
 
     private ResponseStatusException notFound() {

@@ -23,8 +23,10 @@ public class SignController {
     public static final String SIGN_PATH = "/api/v1/sign";
     public static final String SIGN_ID_PATH = SIGN_PATH + "/{id}";
     public static final String SIGN_LIST = SIGN_PATH + "/gift";
+    public static final String SENT_GIFTS = SIGN_PATH + "/gifts/sent";
     public static final String SIGN_REQUEST = SIGN_PATH + "/request";
     public static final String SIGN_GIFT = SIGN_REQUEST + "/{requestId}/gift";
+    public static final String SIGN_REJECT = SIGN_REQUEST + "/{requestId}/reject";
     public static final String SIGN_REQUEST_LIST = SIGN_REQUEST + "/fan";
     public static final String SIGN_REQUEST_CREATOR = SIGN_REQUEST + "/{id}";
 
@@ -34,6 +36,26 @@ public class SignController {
     @GetMapping(path = SIGN_ID_PATH + "/image")
     public ResponseEntity<byte[]> getOwnedImage(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") Long id) {
         return signatureImages.read(TokenUtil.parseId(jwt), id).response();
+    }
+
+    @GetMapping(SENT_GIFTS)
+    public ResponseEntity<SentGiftPage> sentGifts(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(name = "page", defaultValue = "0") int page,
+            @RequestParam(name = "size", defaultValue = "20") int size) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(signService.sentGifts(TokenUtil.parseId(jwt), page, size));
+    }
+
+    @GetMapping(SENT_GIFTS + "/{id}")
+    public ResponseEntity<SentGiftPage.Detail> sentGiftDetail(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") Long id) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(signService.sentGiftDetail(TokenUtil.parseId(jwt), id));
+    }
+
+    @GetMapping(SENT_GIFTS + "/{id}/image")
+    public ResponseEntity<byte[]> sentGiftImage(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") Long id) {
+        return signService.sentGiftImage(TokenUtil.parseId(jwt), id).response();
     }
 
     @GetMapping(path = SIGN_REQUEST_CREATOR + "/today")
@@ -69,6 +91,13 @@ public class SignController {
             @PathVariable("requestId") Long requestId
     ) {
         signService.gift(signGiftRequest, TokenUtil.parseId(jwt), requestId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping(SIGN_REJECT)
+    public ResponseEntity<Void> rejectSignRequest(
+            @AuthenticationPrincipal Jwt jwt, @PathVariable Long requestId) {
+        signService.rejectSignRequest(TokenUtil.parseId(jwt), requestId);
         return ResponseEntity.noContent().build();
     }
 

@@ -1,6 +1,7 @@
 package com.project.sign.storage.service;
 
 import com.project.sign.member.repository.MemberRepository;
+import com.project.sign.member.repository.PlatformRepository;
 import com.project.sign.storage.entities.ImageDeletion;
 import com.project.sign.storage.entities.ImagePurpose;
 import com.project.sign.storage.entities.ImageUpload;
@@ -27,8 +28,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 import static com.project.sign.member.MemberImageUrls.PROFILE_OBJECT_PREFIX;
+import static com.project.sign.member.MemberImageUrls.PLATFORM_OBJECT_PREFIX;
 
 @Service
 @RequiredArgsConstructor
@@ -38,6 +41,7 @@ public class MemberImageStorage {
     private final ObjectProvider<R2Storage> storage;
     private final ImageUploadRepository uploads;
     private final MemberRepository members;
+    private final PlatformRepository platforms;
     private final ImageDeletionRepository deletions;
     private final TransactionTemplate transactions;
 
@@ -50,9 +54,17 @@ public class MemberImageStorage {
     }
 
     public void prepare(Long ownerId, UUID key) {
+        prepare(ownerId, key, ImagePurpose.PROFILE, PROFILE_OBJECT_PREFIX);
+    }
+
+    public void preparePlatformMark(Long ownerId, UUID key) {
+        prepare(ownerId, key, ImagePurpose.PLATFORM_MARK, PLATFORM_OBJECT_PREFIX);
+    }
+
+    private void prepare(Long ownerId, UUID key, ImagePurpose purpose, String prefix) {
         var upload = uploads.findByIdAndOwnerId(key, ownerId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "업로드 키를 찾을 수 없습니다."));
-        if (upload.getPurpose() != ImagePurpose.PROFILE || upload.getStatus() == ImageUpload.Status.PENDING) {
+        if (upload.getPurpose() != purpose || upload.getStatus() == ImageUpload.Status.PENDING) {
             throw invalidUpload();
         }
         // The locked member check decides whether an attached key is still current.
@@ -62,22 +74,40 @@ public class MemberImageStorage {
         if (!Instant.now().isBefore(upload.getExpiresAt())) {
             throw new ResponseStatusException(HttpStatus.GONE, "업로드 사용 기한이 지났습니다.");
         }
-        requireStorage().promote(upload.getObjectKey(), PROFILE_OBJECT_PREFIX + key);
+        requireStorage().promote(upload.getObjectKey(), prefix + key);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void attach(Long ownerId, UUID key) {
-        if (uploads.markAttached(key, ownerId, ImagePurpose.PROFILE, Instant.now()) != 1) {
+        attach(ownerId, key, ImagePurpose.PROFILE);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void attachPlatformMark(Long ownerId, UUID key) {
+        attach(ownerId, key, ImagePurpose.PLATFORM_MARK);
+    }
+
+    private void attach(Long ownerId, UUID key, ImagePurpose purpose) {
+        if (uploads.markAttached(key, ownerId, purpose, Instant.now()) != 1) {
             throw invalidUpload();
         }
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void scheduleDeletion(UUID key) {
+        scheduleDeletion(key, PROFILE_OBJECT_PREFIX);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void schedulePlatformMarkDeletion(UUID key) {
+        scheduleDeletion(key, PLATFORM_OBJECT_PREFIX);
+    }
+
+    private void scheduleDeletion(UUID key, String prefix) {
         if (key == null) {
             return;
         }
-        String objectKey = PROFILE_OBJECT_PREFIX + key;
+        String objectKey = prefix + key;
         if (!deletions.existsById(objectKey)) {
             Instant removedAt = Instant.now();
             deletions.save(new ImageDeletion(objectKey, removedAt, firstDeletionAt(removedAt)));
@@ -116,8 +146,8 @@ public class MemberImageStorage {
 
     private void deleteReservedImage(R2Storage r2, ImageDeletion deletion, Clock clock) {
         String objectKey = deletion.getObjectKey();
-        if (objectKey.startsWith(PROFILE_OBJECT_PREFIX)
-                && members.existsByProfileImageKey(UUID.fromString(objectKey.substring(PROFILE_OBJECT_PREFIX.length())))) {
+        if (referencesImage(objectKey, PROFILE_OBJECT_PREFIX, members::existsByProfileImageKey)
+                || referencesImage(objectKey, PLATFORM_OBJECT_PREFIX, platforms::existsByImageKey)) {
             deletion.deferUntil(nextMidnight(clock.instant()));
             return;
         }
@@ -131,11 +161,20 @@ public class MemberImageStorage {
         deletion.markDeleted(clock.instant());
     }
 
+    private boolean referencesImage(String objectKey, String prefix, Predicate<UUID> referenced) {
+        return objectKey.startsWith(prefix) && referenced.test(UUID.fromString(objectKey.substring(prefix.length())));
+    }
+
     public Image read(UUID key) {
         if (!members.existsByProfileImageKeyAndDeletedAtIsNull(key)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
         return requireStorage().readPermanent(PROFILE_OBJECT_PREFIX + key);
+    }
+
+    public Image readPlatformMark(UUID key) {
+        if (!platforms.existsByImageKey(key)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        return requireStorage().readPermanent(PLATFORM_OBJECT_PREFIX + key);
     }
 
     @Scheduled(initialDelayString = "PT1M", fixedDelayString = "PT24H")
@@ -145,8 +184,13 @@ public class MemberImageStorage {
             return;
         }
         Instant cutoff = Instant.now().minus(Duration.ofDays(2));
-        r2.forEachObject(PROFILE_OBJECT_PREFIX, object -> {
-            String suffix = object.key().substring(PROFILE_OBJECT_PREFIX.length());
+        deleteUnreferencedImages(r2, cutoff, PROFILE_OBJECT_PREFIX, members::existsByProfileImageKey);
+        deleteUnreferencedImages(r2, cutoff, PLATFORM_OBJECT_PREFIX, platforms::existsByImageKey);
+    }
+
+    private void deleteUnreferencedImages(R2Storage r2, Instant cutoff, String prefix, Predicate<UUID> referenced) {
+        r2.forEachObject(prefix, object -> {
+            String suffix = object.key().substring(prefix.length());
             if (!object.lastModified().isBefore(cutoff) || !suffix.matches("[0-9a-f-]{36}")) {
                 return;
             }
@@ -156,7 +200,7 @@ public class MemberImageStorage {
             } catch (IllegalArgumentException e) {
                 return;
             }
-            if (!members.existsByProfileImageKey(key) && !deletions.existsById(object.key())) {
+            if (!referenced.test(key) && !deletions.existsById(object.key())) {
                 try {
                     r2.delete(object.key());
                 } catch (SdkException e) {

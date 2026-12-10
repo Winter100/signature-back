@@ -13,8 +13,12 @@ import com.project.sign.sign.entities.Signature;
 import com.project.sign.sign.entities.Status;
 import com.project.sign.sign.repository.SignRequestRepository;
 import com.project.sign.sign.repository.SignatureRepository;
+import com.project.sign.storage.service.ImageUploadService;
+import com.project.sign.storage.service.MemberImageStorage;
 import com.project.sign.storage.service.SignatureImageStorage;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -24,6 +28,9 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -36,6 +43,8 @@ import java.util.stream.Collectors;
 public class SignService {
 
     private static final ZoneId REQUEST_ZONE = ZoneId.of("Asia/Seoul");
+    private static final String LEGACY_PNG_PREFIX = "data:image/png;base64,";
+    private static final byte[] PNG_MAGIC = HexFormat.of().parseHex("89504e470d0a1a0a");
 
     private final SignatureRepository signatureRepository;
     private final SignRequestRepository signRequestRepository;
@@ -50,6 +59,7 @@ public class SignService {
      */
     @Transactional
     public void signRequest(SignRequestDto signRequestDto, Long fanId, Long creatorId) {
+        if (fanId.equals(creatorId)) throw new SelfSignRequestException();
 
         Member creator = memberRepository.findActiveByIdForUpdate(creatorId).orElseThrow(
                 () -> new NotFoundException("찾을 수 없는 크리에이터입니다.")
@@ -73,6 +83,12 @@ public class SignService {
                 signRequestDto.signInscription(), signRequestDto.messageToCreator(), now,
                 Status.PENDING
         );
+    }
+
+    public static final class SelfSignRequestException extends ResponseStatusException {
+        public SelfSignRequestException() {
+            super(HttpStatus.BAD_REQUEST, "자신에게는 사인을 요청할 수 없습니다.");
+        }
     }
 
     /**
@@ -99,7 +115,7 @@ public class SignService {
      */
     @Transactional(readOnly = true)
     public List<SignatureRequestResponseFanDto> findAllByFanRequestSignList(Long fanId) {
-        return signRequestRepository.findAllByFanRequestSignList(fanId, Status.PENDING).stream()
+        return signRequestRepository.findAllByFanRequestSignList(fanId, List.of(Status.PENDING, Status.REJECT)).stream()
                 .map(request -> new SignatureRequestResponseFanDto(
                         request.getId(), fanRequestMember(request.getFan()), fanRequestMember(request.getCreator()),
                         request.getNickname(), request.getSignInscription(), request.getMessageToCreator(), request.getCreatedAt()))
@@ -268,6 +284,65 @@ public class SignService {
         return signatureRepository.findAllByGift(creatorId);
     }
 
+    @Transactional(readOnly = true)
+    public SentGiftPage sentGifts(Long creatorId, int page, int size) {
+        requireSentGiftCreator(creatorId);
+        if (page < 0 || size < 1 || size > 50 || (long) page * size > Integer.MAX_VALUE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "페이지 범위가 올바르지 않습니다.");
+        }
+        Page<SentGiftPage.Summary> result = signatureRepository.findSentGifts(creatorId, PageRequest.of(page, size));
+        return new SentGiftPage(result.getContent(), result.getTotalElements(), page, size, result.getTotalPages());
+    }
+
+    @Transactional(readOnly = true)
+    public SentGiftPage.Detail sentGiftDetail(Long creatorId, Long signatureId) {
+        Signature gift = findSentGift(creatorId, signatureId);
+        if (gift.getDeletedAt() != null) return new SentGiftPage.Detail(null, false, true);
+        return new SentGiftPage.Detail(gift.getMessage(), gift.getImageKey() != null || hasLegacyPng(gift), false);
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public MemberImageStorage.Image sentGiftImage(Long creatorId, Long signatureId) {
+        Signature gift = findSentGift(creatorId, signatureId);
+        if (gift.getDeletedAt() != null) throw missingSentGiftImage();
+        if (gift.getImageKey() != null) return signatureImages.readGiftImage(gift.getImageKey());
+        if (!hasLegacyPng(gift)) throw missingSentGiftImage();
+
+        String encoded = gift.getSignImage().substring(LEGACY_PNG_PREFIX.length());
+        if (encoded.length() > 4 * ((ImageUploadService.MAX_BYTES + 2) / 3)) throw missingSentGiftImage();
+        byte[] bytes;
+        try {
+            bytes = Base64.getDecoder().decode(encoded);
+        } catch (IllegalArgumentException exception) {
+            throw missingSentGiftImage();
+        }
+        if (bytes.length < PNG_MAGIC.length || bytes.length > ImageUploadService.MAX_BYTES ||
+                !Arrays.equals(bytes, 0, PNG_MAGIC.length, PNG_MAGIC, 0, PNG_MAGIC.length)) {
+            throw missingSentGiftImage();
+        }
+        return new MemberImageStorage.Image("image/png", bytes);
+    }
+
+    private Signature findSentGift(Long creatorId, Long signatureId) {
+        requireSentGiftCreator(creatorId);
+        return signatureRepository.findSentGift(creatorId, signatureId)
+                .orElseThrow(() -> new NotFoundException("선물한 사인을 찾을 수 없습니다."));
+    }
+
+    private void requireSentGiftCreator(Long creatorId) {
+        Member creator = memberRepository.findByIdAndDeletedAtIsNull(creatorId)
+                .orElseThrow(() -> new NotFoundException("찾을 수 없는 크리에이터입니다."));
+        creator.hasRole(Role.CREATOR, "크리에이터만 선물 내역을 조회할 수 있습니다.");
+    }
+
+    private boolean hasLegacyPng(Signature gift) {
+        return gift.getSignImage() != null && gift.getSignImage().startsWith(LEGACY_PNG_PREFIX);
+    }
+
+    private NotFoundException missingSentGiftImage() {
+        return new NotFoundException("사인 이미지를 찾을 수 없습니다.");
+    }
+
     /**
      * 사인 경로 조회
      */
@@ -282,14 +357,14 @@ public class SignService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void gift(SignGiftRequest gift, Long creatorId, Long signRequestId) {
         transactions.executeWithoutResult(transaction -> {
-            Member creator = requireGiftCreator(creatorId);
+            Member creator = requireActiveCreator(creatorId);
             requirePendingRequest(creator, signRequestRepository.findById(signRequestId));
         });
 
         signatureImages.prepare(creatorId, gift.imageKey());
 
         transactions.executeWithoutResult(transaction -> {
-            Member creator = requireGiftCreator(creatorId);
+            Member creator = requireActiveCreator(creatorId);
             SignRequest signRequest = findPendingRequestForUpdate(creator, signRequestId);
             Member fan = signRequest.getFan();
             String nickname = signRequest.getNickname();
@@ -301,21 +376,20 @@ public class SignService {
         });
     }
 
-    private Member requireGiftCreator(Long creatorId) {
+    private Member requireActiveCreator(Long creatorId) {
         Member creator = memberRepository.findByIdAndDeletedAtIsNull(creatorId).orElseThrow(
                 () -> new NotFoundException("찾을 수 없는 크리에이터입니다.")
         );
-        creator.hasRole(Role.CREATOR, "크리에이터만 선물할 수 있습니다.");
+        creator.hasRole(Role.CREATOR, "크리에이터만 사인 요청을 처리할 수 있습니다.");
         return creator;
     }
 
     /**
      * 크리에이터가 받은 사인 요청 거부
-     * Todo
      */
     @Transactional
     public void rejectSignRequest(Long creatorId, Long signRequestId) {
-        Member creator = memberRepository.getReferenceById(creatorId);
+        Member creator = requireActiveCreator(creatorId);
         findPendingRequestForUpdate(creator, signRequestId).changeStatus(Status.REJECT);
     }
 

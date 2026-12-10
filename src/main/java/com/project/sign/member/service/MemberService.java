@@ -3,13 +3,18 @@ package com.project.sign.member.service;
 import com.project.sign.member.MemberImageUrls;
 import com.project.sign.member.dtos.*;
 import com.project.sign.member.entities.Member;
+import com.project.sign.member.entities.MemberActivity;
 import com.project.sign.member.entities.MemberCreatorPlatform;
 import com.project.sign.member.entities.Role;
 import com.project.sign.member.repository.MemberCreatorPlatformRepository;
 import com.project.sign.member.repository.MemberRepository;
+import com.project.sign.member.repository.MemberActivityRepository;
+import com.project.sign.sign.repository.SignRequestRepository;
+import com.project.sign.sign.repository.SignatureRepository;
 import com.project.sign.storage.service.MemberImageStorage;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,16 +22,21 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.sql.SQLException;
-import java.util.List;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 public class MemberService {
+    private static final int RECENT_ACTIVITY_LIMIT = 5;
 
     private final MemberRepository memberRepository;
+    private final MemberActivityRepository activities;
+    private final SignRequestRepository signRequests;
+    private final SignatureRepository signatures;
     private final MemberCreatorPlatformRepository creatorPlatforms;
     private final MemberImageStorage images;
     private final TransactionTemplate transactions;
@@ -55,12 +65,18 @@ public class MemberService {
                                 link.getPlatform().getSortOrder())
                         .thenComparing(link -> link.getPlatform().getId()))
                 .collect(Collectors.groupingBy(link -> link.getMember().getId(),
-                        Collectors.mapping(link -> link.getPlatform().getValue(), Collectors.toUnmodifiableList())));
+                        Collectors.mapping(link -> {
+                            var platform = link.getPlatform();
+                            return new CreatorPlatformResponse(platform.getId(), platform.getValue(), imageUrls.platform(platform.getImageKey()));
+                        }, Collectors.toUnmodifiableList())));
 
         return creators.stream()
-                .map(member -> new AllowSignCreatorResponse(
-                        member.getId(), member.getNickname(), imageUrls.profile(member.getProfileImageKey()), member.getRole(),
-                        platformsByMemberId.getOrDefault(member.getId(), List.of())))
+                .map(member -> {
+                    List<CreatorPlatformResponse> details = platformsByMemberId.getOrDefault(member.getId(), List.of());
+                    return new AllowSignCreatorResponse(
+                            member.getId(), member.getNickname(), imageUrls.profile(member.getProfileImageKey()), member.getRole(),
+                            details.stream().map(CreatorPlatformResponse::value).toList(), details);
+                })
                 .toList();
     }
 
@@ -69,8 +85,29 @@ public class MemberService {
      */
     @Transactional(readOnly = true)
     public PlaySummaryResponse playSummary(Long memberId) {
-        return memberRepository.getPlaySummary(memberId)
+        PlaySummaryResponse.Counts counts = memberRepository.getPlaySummary(memberId)
                 .orElseThrow(MemberService::memberNotFound);
+        PageRequest limit = PageRequest.of(0, RECENT_ACTIVITY_LIMIT);
+        List<RecentActivity> recent = new ArrayList<>();
+        activities.findTop5ByMemberIdOrderByOccurredAtDescIdDesc(memberId).forEach(row ->
+                recent.add(new RecentActivity(row.getType(), row.getId(), null, row.getOccurredAt())));
+        signRequests.findRecentOutgoing(memberId, limit)
+                .forEach(row -> recent.add(row.activity(RecentActivity.Type.REQUEST_SENT)));
+        signatures.findRecentReceived(memberId, limit)
+                .forEach(row -> recent.add(row.activity(RecentActivity.Type.SIGNATURE_RECEIVED)));
+        if (counts.role() == Role.CREATOR) {
+            signRequests.findRecentIncoming(memberId, limit)
+                    .forEach(row -> recent.add(row.activity(RecentActivity.Type.REQUEST_RECEIVED)));
+            signatures.findSentGifts(memberId, limit).forEach(row -> recent.add(new RecentActivity(
+                    RecentActivity.Type.GIFT_SENT, row.id(), row.fanNickname(), row.giftedAt())));
+        }
+        List<RecentActivity> latest = recent.stream()
+                .sorted(Comparator.comparing(RecentActivity::occurredAt).reversed()
+                        .thenComparing(RecentActivity::id, Comparator.reverseOrder())
+                        .thenComparing(RecentActivity::type))
+                .limit(RECENT_ACTIVITY_LIMIT)
+                .toList();
+        return new PlaySummaryResponse(counts.signRequestCount(), counts.savedSignCount(), counts.receivedSignRequestCount(), latest);
     }
 
 
@@ -102,13 +139,25 @@ public class MemberService {
     private SimpleMemberResponse saveProfile(Long memberId, UpdateProfileRequest request) {
         Member member = memberRepository.findActiveByIdForUpdate(memberId)
                 .orElseThrow(MemberService::memberNotFound);
+        String nickname = request.nickname() == null ? null : request.nickname().strip();
+        if (member.getRole() == Role.CREATOR) {
+            if (nickname != null && !nickname.equals(member.getNickname())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "크리에이터는 닉네임을 변경할 수 없습니다.");
+            }
+            nickname = member.getNickname();
+        } else if (nickname == null || nickname.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "닉네임을 입력해 주세요.");
+        }
         UUID key = request.profileImageKey();
         UUID previousKey = member.getProfileImageKey();
-        if (key != null && !key.equals(previousKey)) {
+        boolean imageChanged = key != null && !key.equals(previousKey);
+        boolean nicknameChanged = !nickname.equals(member.getNickname());
+        if (!imageChanged && !nicknameChanged) return simpleResponse(member);
+        if (imageChanged) {
             images.attach(memberId, key);
             images.scheduleDeletion(previousKey);
         }
-        member.updateProfile(request.nickname().strip(), key);
+        member.updateProfile(nickname, key);
 
         try {
             memberRepository.saveAndFlush(member);
@@ -119,6 +168,7 @@ public class MemberService {
             throw exception;
         }
 
+        activities.save(new MemberActivity(memberId, RecentActivity.Type.PROFILE_UPDATED));
         return simpleResponse(member);
     }
 

@@ -93,7 +93,8 @@ class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(PathPatternRequestMatcher.pathPattern(consolePath + "/**")).denyAll()
                         .requestMatchers(HttpMethod.GET, MemberController.ALLOW_CREATOR_PATH,
-                                MemberController.PUBLIC_PROFILE_IMAGE, CreatorController.PLATFORM).permitAll()
+                                MemberController.PUBLIC_PROFILE_IMAGE, MemberController.PUBLIC_PLATFORM_IMAGE,
+                                CreatorController.PLATFORM).permitAll()
                         .requestMatchers(HttpMethod.POST, AuthController.LOGIN_PATH, AuthController.REGISTER_PATH,
                                 AuthController.REFRESH_PATH, AuthController.LOGOUT_PATH).permitAll()
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")

@@ -5,6 +5,8 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+import java.util.UUID;
+
 @Entity
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Platform {
@@ -22,6 +24,10 @@ public class Platform {
     @Getter
     private int sortOrder;
 
+    @Column(name = "image_key", unique = true)
+    @Getter
+    private UUID imageKey;
+
     public Platform(String value, int sortOrder) {
         this.value = value;
         this.sortOrder = sortOrder;
@@ -33,5 +39,9 @@ public class Platform {
 
     public void moveTo(int sortOrder) {
         this.sortOrder = sortOrder;
+    }
+
+    public void changeImage(UUID imageKey) {
+        this.imageKey = imageKey;
     }
 }

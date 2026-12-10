@@ -23,9 +23,19 @@ public class AdminController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(applications.list(status));
     }
 
+    @GetMapping("/unread-count")
+    public ResponseEntity<AdminCreatorApplication.UnreadCount> unreadCount() {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(applications.unreadCount());
+    }
+
     @GetMapping("/{id}")
     public ResponseEntity<AdminCreatorApplication.Detail> detail(@PathVariable Long id) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(applications.detail(id));
+    }
+
+    @PutMapping("/{id}/viewed")
+    public ResponseEntity<AdminCreatorApplication.Detail> markViewed(@PathVariable Long id) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(applications.markViewed(id));
     }
 
     @PutMapping("/{id}/decision")

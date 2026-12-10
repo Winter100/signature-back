@@ -1,6 +1,7 @@
 package com.project.sign;
 
 import com.project.sign.member.controller.CreatorController;
+import com.project.sign.member.controller.MemberController;
 import com.project.sign.member.entities.Member;
 import com.project.sign.member.entities.Role;
 import com.project.sign.member.repository.MemberRepository;
@@ -129,12 +130,124 @@ class AdminCreatorApplicationTests {
                 .andExpect(jsonPath("$.status").value("REJECTED"))
                 .andExpect(jsonPath("$.decisionReason").value("internal note"));
         mvc.perform(put(acknowledgement).with(applicantAuth)).andExpect(status().isConflict());
+        mvc.perform(get(MemberController.MEMBER_SUMMARY).with(applicantAuth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.recentActivities[*].type",
+                        org.hamcrest.Matchers.contains("APPLICATION_SUBMITTED", "APPLICATION_REJECTED")))
+                .andExpect(jsonPath("$.recentActivities[1].counterpartName").isEmpty())
+                .andExpect(jsonPath("$.recentActivities[1].decisionReason").doesNotHaveJsonPath());
+    }
+
+    @Test
+    void countsOnlyPendingUnreadAndSharesFirstViewAcrossAdministrators() throws Exception {
+        Member applicant = member("unread-candidate");
+        var firstAdmin = auth(99L, Role.ADMIN);
+        var secondAdmin = auth(98L, Role.ADMIN);
+        String countPath = API + "/unread-count";
+        long before = jdbc.queryForObject(
+                "select count(*) from creator_apply where status = 'PENDING' and first_viewed_at is null", Long.class);
+        long id = application(applicant);
+        String detailPath = API + "/" + id;
+        String viewedPath = detailPath + "/viewed";
+
+        mvc.perform(get(countPath)).andExpect(status().isUnauthorized());
+        mvc.perform(put(viewedPath).with(auth(applicant.getId(), Role.USER))).andExpect(status().isForbidden());
+        mvc.perform(get(detailPath).with(firstAdmin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.firstViewedAt").isEmpty());
+        mvc.perform(get(countPath).with(firstAdmin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.count").value(before + 1));
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> mvc.perform(put(viewedPath).with(firstAdmin)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("PENDING")).andReturn().getResponse().getContentAsString());
+            var second = executor.submit(() -> mvc.perform(put(viewedPath).with(secondAdmin)).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString());
+            String firstViewedAt = com.jayway.jsonpath.JsonPath.read(first.get(10, TimeUnit.SECONDS), "$.firstViewedAt");
+            String repeatedView = com.jayway.jsonpath.JsonPath.read(second.get(10, TimeUnit.SECONDS), "$.firstViewedAt");
+            assertThat(firstViewedAt).isNotBlank().isEqualTo(repeatedView);
+        }
+        mvc.perform(get(countPath).with(secondAdmin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.count").value(before));
+        mvc.perform(get(API).with(secondAdmin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == " + id + ")].firstViewedAt").isNotEmpty());
+
+        long approved = application(member("unread-approve"));
+        decide(approved, firstAdmin, "ACCEPTED", "").andExpect(status().isOk());
+        long rejected = application(member("unread-reject"));
+        decide(rejected, firstAdmin, "REJECTED", "").andExpect(status().isOk());
+        Member canceling = member("unread-cancel");
+        long canceled = application(canceling);
+        mvc.perform(put(CreatorController.CREATOR_PATH + "/" + canceled + "/cancel")
+                        .with(auth(canceling.getId(), Role.USER)))
+                .andExpect(status().isOk());
+        mvc.perform(put(API + "/" + rejected + "/viewed").with(firstAdmin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.firstViewedAt").isEmpty());
+        mvc.perform(get(countPath).with(firstAdmin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.count").value(before));
+        jdbc.update("delete from creator_apply where id in (?, ?, ?, ?)", id, approved, rejected, canceled);
+    }
+
+    @Test
+    void keepsCanceledApplicationsPrivateAndAllowsFreshApplicationsWithOptionalIntroduction() throws Exception {
+        Member applicant = member("cancel-candidate");
+        Member other = member("cancel-other");
+        var ownerAuth = auth(applicant.getId(), Role.USER);
+        var admin = auth(99L, Role.ADMIN);
+        String resource = CreatorController.CREATOR_PATH;
+        String introduction = "소".repeat(500);
+        submitApplication(ownerAuth, introduction + "개").andExpect(status().isBadRequest());
+        submitApplication(ownerAuth, introduction).andExpect(status().isNoContent());
+        long id = jdbc.queryForObject("select id from creator_apply where member_id = ?", Long.class, applicant.getId());
+        String cancellation = resource + "/" + id + "/cancel";
+
+        mvc.perform(put(cancellation).with(auth(other.getId(), Role.USER))).andExpect(status().isNotFound());
+        mvc.perform(put(cancellation).with(ownerAuth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.application").isEmpty());
+        mvc.perform(get(resource).with(ownerAuth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.application").isEmpty());
+        mvc.perform(get(API + "/" + id).with(admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELED"))
+                .andExpect(jsonPath("$.introduction").value(introduction))
+                .andExpect(jsonPath("$.canceledAt").isNotEmpty());
+        mvc.perform(get(API + "/" + id).with(ownerAuth)).andExpect(status().isForbidden());
+        decide(id, admin, "ACCEPTED", "").andExpect(status().isConflict());
+
+        submitApplication(ownerAuth, "   ").andExpect(status().isNoContent());
+        Long newId = jdbc.queryForObject("select id from creator_apply where member_id = ? and status = 'PENDING'",
+                Long.class, applicant.getId());
+        assertThat(newId).isNotEqualTo(id);
+        mvc.perform(put(cancellation).with(ownerAuth)).andExpect(status().isConflict());
+        mvc.perform(get(resource).with(ownerAuth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.application.id").value(newId))
+                .andExpect(jsonPath("$.application.introduction").doesNotHaveJsonPath());
+        mvc.perform(get(API + "/" + newId).with(admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.introduction").isEmpty());
+        assertThat(jdbc.queryForObject("select count(*) from creator_apply where member_id = ?", Long.class, applicant.getId()))
+                .isEqualTo(2L);
+    }
+
+    @Test
+    void approvalAndCancellationCannotBothSucceed() throws Exception {
+        Member applicant = member("cancel-approve-race");
+        long id = application(applicant);
+        String cancellation = CreatorController.CREATOR_PATH + "/" + id + "/cancel";
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var cancel = executor.submit(() -> mvc.perform(put(cancellation).with(auth(applicant.getId(), Role.USER)))
+                    .andReturn().getResponse().getStatus());
+            var approval = executor.submit(() -> decide(id, auth(99L, Role.ADMIN), "ACCEPTED", "")
+                    .andReturn().getResponse().getStatus());
+            int cancellationStatus = cancel.get(10, TimeUnit.SECONDS);
+            assertThat(List.of(cancellationStatus, approval.get(10, TimeUnit.SECONDS))).containsExactlyInAnyOrder(200, 409);
+            Member updated = members.findById(applicant.getId()).orElseThrow();
+            assertThat(updated.getRole()).isEqualTo(cancellationStatus == 200 ? Role.USER : Role.CREATOR);
+            assertThat(jdbc.queryForObject("select status from creator_apply where id = ?", String.class, id))
+                    .isEqualTo(cancellationStatus == 200 ? "CANCELED" : "ACCEPTED");
+        }
     }
 
     @Test
     void concurrentApprovalsCommitOnlyOnceAndGrantCreatorRoleWithoutAReason() throws Exception {
         Member applicant = member("approve-candidate");
         long id = application(applicant);
+        jdbc.update("update creator_apply set name = ? where id = ?", "  Verified creator  ", id);
         try (var executor = Executors.newFixedThreadPool(2)) {
             var first = executor.submit(() -> decide(id, auth(99L, Role.ADMIN), "ACCEPTED", " ")
                     .andReturn().getResponse().getStatus());
@@ -144,10 +257,60 @@ class AdminCreatorApplicationTests {
                     .containsExactlyInAnyOrder(200, 409);
         }
 
-        assertThat(members.findById(applicant.getId()).orElseThrow().getRole()).isEqualTo(Role.CREATOR);
+        Member approved = members.findById(applicant.getId()).orElseThrow();
+        assertThat(approved.getRole()).isEqualTo(Role.CREATOR);
+        assertThat(approved.getNickname()).isEqualTo("Verified creator");
+        assertThat(approved.isCreatorVerified()).isTrue();
         mvc.perform(get(API + "/" + id).with(auth(99L, Role.ADMIN))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.currentNickname").value("Verified creator"))
                 .andExpect(jsonPath("$.decisionReason").isEmpty());
+
+        mvc.perform(put(MemberController.PROFILE_PATH).with(auth(applicant.getId(), Role.USER))
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"nickname":"Attempted rename"}
+                                """))
+                .andExpect(status().isForbidden());
+        assertThat(members.findById(applicant.getId()).orElseThrow().getNickname()).isEqualTo("Verified creator");
+    }
+
+    @Test
+    void approvalAndProfileEditLeaveTheApprovedNicknameInPlace() throws Exception {
+        Member applicant = member("racing-candidate");
+        long id = application(applicant);
+        jdbc.update("update creator_apply set name = ? where id = ?", "Approved name", id);
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var approval = executor.submit(() -> decide(id, auth(99L, Role.ADMIN), "ACCEPTED", "")
+                    .andExpect(status().isOk()));
+            var edit = executor.submit(() -> mvc.perform(put(MemberController.PROFILE_PATH)
+                            .with(auth(applicant.getId(), Role.USER))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"nickname":"Profile edit"}
+                                    """))
+                    .andReturn().getResponse().getStatus());
+            approval.get(10, TimeUnit.SECONDS);
+            assertThat(edit.get(10, TimeUnit.SECONDS)).isIn(200, 403);
+        }
+
+        assertThat(members.findById(applicant.getId()).orElseThrow().getNickname()).isEqualTo("Approved name");
+    }
+
+    @Test
+    void invalidLegacyApplicationNameDoesNotPromoteApplicant() throws Exception {
+        Member applicant = member("invalid-name-candidate");
+        long id = application(applicant);
+        jdbc.update("update creator_apply set name = ? where id = ?", "   ", id);
+
+        decide(id, auth(99L, Role.ADMIN), "ACCEPTED", "").andExpect(status().isUnprocessableContent());
+        mvc.perform(get(API + "/" + id).with(auth(99L, Role.ADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING"));
+        Member unchanged = members.findById(applicant.getId()).orElseThrow();
+        assertThat(unchanged.getRole()).isEqualTo(Role.USER);
+        assertThat(unchanged.getNickname()).isEqualTo(applicant.getNickname());
+        assertThat(unchanged.isCreatorVerified()).isFalse();
     }
 
     private ResultActions submitApplication(RequestPostProcessor applicant) throws Exception {
@@ -156,6 +319,14 @@ class AdminCreatorApplicationTests {
                 .content("""
                         {"name":"Updated creator","homepage":"https://example.test/new"}
                         """));
+    }
+
+    private ResultActions submitApplication(RequestPostProcessor applicant, String introduction) throws Exception {
+        return mvc.perform(post(CreatorController.CREATOR_PATH).with(applicant)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"name":"Updated creator","homepage":"https://example.test/new","introduction":"%s"}
+                        """.formatted(introduction)));
     }
 
     private Member member(String name) {

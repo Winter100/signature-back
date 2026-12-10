@@ -1,11 +1,15 @@
 package com.project.sign.member.service;
 
 import com.project.sign.member.dtos.CreatorApplyRequest;
+import com.project.sign.member.MemberImageUrls;
 import com.project.sign.member.dtos.CreatorApplyResponse;
 import com.project.sign.member.dtos.CreatorPlatformResponse;
 import com.project.sign.member.entities.ApplyStatus;
 import com.project.sign.member.entities.CreatorApply;
 import com.project.sign.member.entities.Member;
+import com.project.sign.member.entities.MemberActivity;
+import com.project.sign.member.dtos.RecentActivity;
+import com.project.sign.member.repository.MemberActivityRepository;
 import com.project.sign.member.entities.MemberCreatorPlatform;
 import com.project.sign.member.entities.Platform;
 import com.project.sign.member.entities.Role;
@@ -28,6 +32,8 @@ public class CreatorService {
     private final PlatformRepository platformRepository;
     private final MemberCreatorPlatformRepository memberCreatorPlatformRepository;
     private final CreatorApplyRepository creatorApplyRepository;
+    private final MemberActivityRepository activities;
+    private final MemberImageUrls imageUrls;
 
     /**
      * 크리에이터가 사인 요청 받을지 말지 변경
@@ -64,11 +70,16 @@ public class CreatorService {
     public void creatorApply(Long memberId, CreatorApplyRequest req) {
         Member applicant = lockApplicant(memberId);
         creatorApplyRepository.findFirstByMemberIdOrderByCreatedAtDescIdDesc(memberId).ifPresent(latest -> {
-            if (latest.getStatus() != ApplyStatus.REJECTED || latest.getRejectionAcknowledgedAt() == null) {
+            boolean canReapply = latest.getStatus() == ApplyStatus.CANCELED ||
+                    (latest.getStatus() == ApplyStatus.REJECTED && latest.getRejectionAcknowledgedAt() != null);
+            if (!canReapply) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "현재 새 크리에이터 신청을 할 수 없습니다.");
             }
         });
-        creatorApplyRepository.save(new CreatorApply(applicant, req.name(), req.homepage(), req.email()));
+        String introduction = req.introduction() == null ? "" : req.introduction().strip();
+        creatorApplyRepository.save(new CreatorApply(applicant, req.name(), req.homepage(), req.email(),
+                introduction.isEmpty() ? null : introduction));
+        activities.save(new MemberActivity(memberId, RecentActivity.Type.APPLICATION_SUBMITTED));
     }
 
     /**
@@ -77,8 +88,29 @@ public class CreatorService {
     @Transactional(readOnly = true)
     public CreatorApplyResponse findCreatorApply(Long memberId) {
         return creatorApplyRepository.findFirstByMemberIdOrderByCreatedAtDescIdDesc(memberId)
+                .filter(application -> application.getStatus() != ApplyStatus.CANCELED)
                 .map(this::applicationResponse)
                 .orElseGet(() -> new CreatorApplyResponse(null));
+    }
+
+    @Transactional
+    public CreatorApplyResponse cancelApplication(Long memberId, Long applicationId) {
+        CreatorApply application = creatorApplyRepository.findOwnedByIdForUpdate(applicationId, memberId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "신청을 찾을 수 없습니다."));
+        if (application.getStatus() != ApplyStatus.PENDING) throw cancellationConflict();
+
+        lockApplicant(memberId);
+        boolean latest = creatorApplyRepository.findFirstByMemberIdOrderByCreatedAtDescIdDesc(memberId)
+                .filter(record -> record.getId().equals(applicationId))
+                .isPresent();
+        if (!latest) throw cancellationConflict();
+
+        application.cancel();
+        return new CreatorApplyResponse(null);
+    }
+
+    private ResponseStatusException cancellationConflict() {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "최신 심사 대기 신청만 취소할 수 있습니다.");
     }
 
     @Transactional
@@ -109,7 +141,7 @@ public class CreatorService {
     @Transactional(readOnly = true)
     public List<CreatorPlatformResponse> findAllPlatform() {
         return platformRepository.findAllByOrderBySortOrderAscIdAsc().stream()
-                .map(platform -> new CreatorPlatformResponse(platform.getId(), platform.getValue()))
+                .map(platform -> new CreatorPlatformResponse(platform.getId(), platform.getValue(), imageUrls.platform(platform.getImageKey())))
                 .toList();
     }
 

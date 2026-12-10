@@ -24,6 +24,7 @@ import java.util.UUID;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Getter
 public class Member {
+    public static final int MAX_NICKNAME_LENGTH = 255;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -91,9 +92,10 @@ public class Member {
             this.profileImageKey = profileImageKey;
         }
     }
-    // 이메일이 같은지 검증 메서드
-    public void promoteToCreator() {
+    public void approveCreator(String nickname) {
+        this.nickname = nickname;
         this.role = Role.CREATOR;
+        this.creatorVerified = true;
     }
 
     // 사인 신청 허용 여부 변경 메서드

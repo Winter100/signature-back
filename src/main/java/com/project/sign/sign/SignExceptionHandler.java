@@ -5,6 +5,7 @@ import com.project.sign.security.ErrorResponse;
 import com.project.sign.security.errors.ForbiddenException;
 import com.project.sign.security.errors.NotFoundException;
 import com.project.sign.sign.controller.SignController;
+import com.project.sign.sign.service.SignService.SelfSignRequestException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -16,6 +17,11 @@ import java.util.List;
 
 @RestControllerAdvice(assignableTypes = SignController.class)
 class SignExceptionHandler {
+
+    @ExceptionHandler(SelfSignRequestException.class)
+    public ProblemDetail selfSignRequest(SelfSignRequestException exception) {
+        return exception.getBody();
+    }
 
     @ExceptionHandler(NotFoundException.class)
     public ProblemDetail notFound(NotFoundException e){

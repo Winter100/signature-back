@@ -1,6 +1,9 @@
 package com.project.sign.sign.service;
 
 import com.project.sign.member.repository.MemberRepository;
+import com.project.sign.member.repository.MemberActivityRepository;
+import com.project.sign.member.dtos.RecentActivity;
+import com.project.sign.member.entities.MemberActivity;
 import com.project.sign.sign.entities.PersonalSignature;
 import com.project.sign.sign.repository.PersonalSignatureRepository;
 import com.project.sign.storage.service.SignatureImageStorage;
@@ -15,6 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -29,6 +33,7 @@ public class PersonalSignatureService {
 
     private final PersonalSignatureRepository signatures;
     private final MemberRepository members;
+    private final MemberActivityRepository activities;
     private final SignatureImageStorage images;
     private final TransactionTemplate transactions;
     private final JsonMapper json;
@@ -41,29 +46,60 @@ public class PersonalSignatureService {
     }
 
     public Detail detail(Long ownerId, Long id) {
-        PersonalSignature sign = signatures.findByIdAndOwnerId(id, ownerId)
-                .orElseThrow(PersonalSignatureService::notFound);
+        PersonalSignature sign = findOwned(ownerId, id);
         return new Detail(id, sign.getTitle(), sign.getDescription(), sign.getRecording() == null ? null : json.readTree(sign.getRecording()));
     }
 
     public Long create(Long ownerId, UUID key, boolean representative, JsonNode recording,
                        String title, String description) {
         String path = validateRecording(recording);
-        String cleanDescription = description == null || description.isBlank() ? null : description.strip();
         images.prepare(ownerId, key);
         return transactions.execute(status -> {
             lockOwner(ownerId);
             images.attach(ownerId, key);
-            PersonalSignature signature = signatures.save(new PersonalSignature(ownerId, key, path, title.strip(), cleanDescription));
+            PersonalSignature signature = signatures.save(new PersonalSignature(
+                    ownerId, key, path, cleanMetadata(title), cleanMetadata(description)));
             if (representative) replaceRepresentative(ownerId, signature.getId());
+            activities.save(new MemberActivity(ownerId, representative
+                    ? RecentActivity.Type.PERSONAL_SIGNATURE_SAVED_AS_REPRESENTATIVE
+                    : RecentActivity.Type.PERSONAL_SIGNATURE_SAVED));
             return signature.getId();
         });
     }
 
     @Transactional
+    public void update(Long ownerId, Long id, String title, String description) {
+        lockOwner(ownerId);
+        PersonalSignature signature = findOwned(ownerId, id);
+        String normalizedTitle = cleanMetadata(title);
+        String normalizedDescription = cleanMetadata(description);
+        if (Objects.equals(signature.getTitle(), normalizedTitle)
+                && Objects.equals(signature.getDescription(), normalizedDescription)) return;
+        signature.updateMetadata(normalizedTitle, normalizedDescription);
+        activities.save(new MemberActivity(ownerId, RecentActivity.Type.PERSONAL_SIGNATURE_UPDATED));
+    }
+
+    @Transactional
+    public void delete(Long ownerId, Long id) {
+        lockOwner(ownerId);
+        signatures.delete(findOwned(ownerId, id));
+        activities.save(new MemberActivity(ownerId, RecentActivity.Type.PERSONAL_SIGNATURE_DELETED));
+    }
+
+    @Transactional
     public void setRepresentative(Long ownerId, Long id) {
         lockOwner(ownerId);
+        if (Boolean.TRUE.equals(findOwned(ownerId, id).getRepresentative())) return;
         replaceRepresentative(ownerId, id);
+        activities.save(new MemberActivity(ownerId, RecentActivity.Type.REPRESENTATIVE_SIGNATURE_SET));
+    }
+
+    private PersonalSignature findOwned(Long ownerId, Long id) {
+        return signatures.findByIdAndOwnerId(id, ownerId).orElseThrow(PersonalSignatureService::notFound);
+    }
+
+    private static String cleanMetadata(String value) {
+        return value == null || value.isBlank() ? null : value.strip();
     }
 
     private void lockOwner(Long ownerId) {

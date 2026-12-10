@@ -2,6 +2,7 @@ package com.project.sign.member.controller;
 
 import com.project.sign.member.dtos.CreatorPlatformResponse;
 import com.project.sign.member.service.AdminPlatformService;
+import com.project.sign.security.TokenUtil;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -11,9 +12,12 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/admin/platforms")
@@ -37,6 +41,18 @@ public class AdminPlatformController {
         return platforms.rename(id, request.value());
     }
 
+    @PutMapping("/{id}/image")
+    public CreatorPlatformResponse setImage(@AuthenticationPrincipal Jwt jwt, @PathVariable Long id,
+                                            @Valid @RequestBody ImageRequest request) {
+        return platforms.setImage(TokenUtil.parseId(jwt), id, request.imageKey());
+    }
+
+    @DeleteMapping("/{id}/image")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void removeImage(@AuthenticationPrincipal Jwt jwt, @PathVariable Long id) {
+        platforms.removeImage(TokenUtil.parseId(jwt), id);
+    }
+
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable Long id) {
@@ -49,6 +65,9 @@ public class AdminPlatformController {
     }
 
     public record NameRequest(@NotBlank @Size(max = 255) String value) {
+    }
+
+    public record ImageRequest(@NotNull UUID imageKey) {
     }
 
     public record OrderRequest(

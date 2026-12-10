@@ -45,6 +45,8 @@ import org.springframework.web.bind.annotation.RestController;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.sql.Timestamp;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
@@ -117,7 +119,8 @@ class JwtSecurityTests {
         access(summary, token).andExpect(status().isOk())
                 .andExpect(jsonPath("$.signRequestCount").value(0))
                 .andExpect(jsonPath("$.savedSignCount").value(0))
-                .andExpect(jsonPath("$.receivedSignRequestCount").value(0));
+                .andExpect(jsonPath("$.receivedSignRequestCount").value(0))
+                .andExpect(jsonPath("$.recentActivities").isEmpty());
 
         Member other = members.save(new Member("summary@example.com", passwordEncoder.encode(PASSWORD), "summary"));
         LocalDate date = LocalDate.of(2026, 1, 1);
@@ -144,11 +147,13 @@ class JwtSecurityTests {
         access(summary, token).andExpect(status().isOk())
                 .andExpect(jsonPath("$.signRequestCount").value(1))
                 .andExpect(jsonPath("$.savedSignCount").value(0))
-                .andExpect(jsonPath("$.receivedSignRequestCount").value(1));
+                .andExpect(jsonPath("$.receivedSignRequestCount").value(1))
+                .andExpect(jsonPath("$.recentActivities.length()").value(2))
+                .andExpect(jsonPath("$.recentActivities[0].type").value("REQUEST_SENT"));
 
         outgoing.changeStatus(Status.REJECT);
         access(summary, token).andExpect(status().isOk())
-                .andExpect(jsonPath("$.signRequestCount").value(0));
+                .andExpect(jsonPath("$.signRequestCount").value(1));
 
         entityManager.flush();
         jdbc.update("update members set role = 'CREATOR' where id = ?", other.getId());
@@ -156,9 +161,54 @@ class JwtSecurityTests {
         String creatorToken = JsonPath.read(login("summary@example.com", PASSWORD).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(), "$.accessToken");
         access(summary, creatorToken).andExpect(status().isOk())
-                .andExpect(jsonPath("$.signRequestCount").value(1))
+                .andExpect(jsonPath("$.signRequestCount").value(2))
                 .andExpect(jsonPath("$.savedSignCount").value(1))
                 .andExpect(jsonPath("$.receivedSignRequestCount").value(0));
+    }
+
+    @Test
+    void recentActivityMergesLatestRecordsAndRetainsSentGiftAfterRecipientDeletion() throws Exception {
+        String summary = "/api/v1/member/summary";
+        Member fan = members.saveAndFlush(new Member("activity-fan@example.com", passwordEncoder.encode(PASSWORD), "fan"));
+        jdbc.update("update members set role = 'CREATOR' where id = ?", member.getId());
+        entityManager.clear();
+        Member creator = members.findById(member.getId()).orElseThrow();
+        LocalDate day = LocalDate.of(2026, 1, 1);
+        Long latestRequestId = null;
+
+        for (int index = 0; index < 6; index++) {
+            SignRequest request = new SignRequest(fan, creator, "fan", null, null, day.plusDays(index));
+            entityManager.persist(request);
+            latestRequestId = request.getId();
+        }
+        Signature sent = new Signature("fan", null, creator, fan, null, List.of());
+        sent.remove();
+        entityManager.persist(sent);
+        Signature received = new Signature("member", null, fan, creator, null, List.of());
+        entityManager.persist(received);
+        entityManager.flush();
+        jdbc.update("update sign_request set created_at = ? where creator_id = ?",
+                Timestamp.from(day.atStartOfDay(ZoneOffset.UTC).toInstant()), creator.getId());
+        jdbc.update("update signature set created_at = ? where id in (?, ?)",
+                Timestamp.from(day.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant()), sent.getId(), received.getId());
+        jdbc.update("insert into member_activity (member_id, type, occurred_at) values (?, ?, ?)",
+                creator.getId(), "PROFILE_UPDATED", Timestamp.from(day.plusDays(2).atStartOfDay(ZoneOffset.UTC).toInstant()));
+        jdbc.update("update members set deleted_at = current_timestamp where id = ?", fan.getId());
+        entityManager.clear();
+
+        String token = JsonPath.read(login("member@example.com", PASSWORD).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(), "$.accessToken");
+        access(summary, token).andExpect(status().isOk())
+                .andExpect(jsonPath("$.recentActivities.length()").value(5))
+                .andExpect(jsonPath("$.recentActivities[0].type").value("PROFILE_UPDATED"))
+                .andExpect(jsonPath("$.recentActivities[1].type").value("SIGNATURE_RECEIVED"))
+                .andExpect(jsonPath("$.recentActivities[1].counterpartName").value("fan"))
+                .andExpect(jsonPath("$.recentActivities[2].type").value("GIFT_SENT"))
+                .andExpect(jsonPath("$.recentActivities[2].id").value(sent.getId()))
+                .andExpect(jsonPath("$.recentActivities[2].counterpartName").isEmpty())
+                .andExpect(jsonPath("$.recentActivities[3].type").value("REQUEST_RECEIVED"))
+                .andExpect(jsonPath("$.recentActivities[3].id").value(latestRequestId))
+                .andExpect(jsonPath("$.recentActivities[3].counterpartName").isEmpty());
     }
 
     @Test
@@ -196,6 +246,32 @@ class JwtSecurityTests {
 
         access(PROTECTED, token).andExpect(status().isOk()).andExpect(content().string(member.getId().toString()));
         access(ADMIN, token).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void blocksSelfSignRequestsBeforeCreatingAnyRequest() throws Exception {
+        Member other = members.saveAndFlush(new Member("other-creator@example.com",
+                passwordEncoder.encode(PASSWORD), "other"));
+        jdbc.update("update members set role = 'CREATOR', allow_sign = true where id in (?, ?)",
+                member.getId(), other.getId());
+        entityManager.clear();
+        String token = JsonPath.read(login("member@example.com", PASSWORD).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(), "$.accessToken");
+        String path = "/api/v1/sign/request/";
+        String body = "{\"nickname\":\"member\"}";
+
+        mvc.perform(post(path + member.getId()).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("자신에게는 사인을 요청할 수 없습니다."));
+        assertThat(jdbc.queryForObject("select count(*) from sign_request where fan_id = ?", Long.class, member.getId()))
+                .isZero();
+
+        mvc.perform(post(path + other.getId()).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated());
+        assertThat(jdbc.queryForObject("select count(*) from sign_request where fan_id = ? and creator_id = ?",
+                Long.class, member.getId(), other.getId())).isEqualTo(1L);
     }
 
     @Test

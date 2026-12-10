@@ -4,4 +4,5 @@ public enum ApplyStatus {
     PENDING,
     ACCEPTED,
     REJECTED,
+    CANCELED,
 }
