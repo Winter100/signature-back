@@ -25,6 +25,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -60,16 +61,7 @@ public class MemberService {
             return List.of();
         }
         List<Long> creatorIds = creators.stream().map(Member::getId).toList();
-        var platformsByMemberId = creatorPlatforms.findByMember_IdIn(creatorIds).stream()
-                .sorted(Comparator.comparingInt((MemberCreatorPlatform link) ->
-                                link.getPlatform().getSortOrder())
-                        .thenComparing(link -> link.getPlatform().getId()))
-                .collect(Collectors.groupingBy(link -> link.getMember().getId(),
-                        Collectors.mapping(link -> {
-                            var platform = link.getPlatform();
-                            return new CreatorPlatformResponse(platform.getId(), platform.getValue(), imageUrls.platform(platform.getImageKey()));
-                        }, Collectors.toUnmodifiableList())));
-
+        var platformsByMemberId = platformsForMembers(creatorIds);
         return creators.stream()
                 .map(member -> {
                     List<CreatorPlatformResponse> details = platformsByMemberId.getOrDefault(member.getId(), List.of());
@@ -78,6 +70,21 @@ public class MemberService {
                             details.stream().map(CreatorPlatformResponse::value).toList(), details);
                 })
                 .toList();
+    }
+
+    Map<Long, List<CreatorPlatformResponse>> platformsForMembers(List<Long> memberIds) {
+        if (memberIds.isEmpty()) {
+            return Map.of();
+        }
+        return creatorPlatforms.findByMember_IdIn(memberIds).stream()
+                .sorted(Comparator.comparingInt((MemberCreatorPlatform link) ->
+                                link.getPlatform().getSortOrder())
+                        .thenComparing(link -> link.getPlatform().getId()))
+                .collect(Collectors.groupingBy(link -> link.getMember().getId(),
+                        Collectors.mapping(link -> {
+                            var platform = link.getPlatform();
+                            return new CreatorPlatformResponse(platform.getId(), platform.getValue(), imageUrls.platform(platform.getImageKey()));
+                        }, Collectors.toUnmodifiableList())));
     }
 
     /**

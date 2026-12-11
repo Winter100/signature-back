@@ -94,6 +94,12 @@ public class PersonalSignatureService {
         activities.save(new MemberActivity(ownerId, RecentActivity.Type.REPRESENTATIVE_SIGNATURE_SET));
     }
 
+    @Transactional
+    public void clearRepresentative(Long ownerId, Long id) {
+        lockOwner(ownerId);
+        findOwned(ownerId, id).clearRepresentative();
+    }
+
     private PersonalSignature findOwned(Long ownerId, Long id) {
         return signatures.findByIdAndOwnerId(id, ownerId).orElseThrow(PersonalSignatureService::notFound);
     }

@@ -52,4 +52,8 @@ public class PersonalSignature {
         this.title = title;
         this.description = description;
     }
+
+    public void clearRepresentative() {
+        this.representative = null;
+    }
 }

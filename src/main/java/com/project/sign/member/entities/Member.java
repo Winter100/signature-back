@@ -92,6 +92,12 @@ public class Member {
             this.profileImageKey = profileImageKey;
         }
     }
+    public void demoteCreator() {
+        this.role = Role.USER;
+        this.allowSign = false;
+        this.creatorVerified = false;
+    }
+
     public void approveCreator(String nickname) {
         this.nickname = nickname;
         this.role = Role.CREATOR;

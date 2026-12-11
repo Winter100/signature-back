@@ -103,7 +103,7 @@ public class AdminCreatorApplicationService {
         Member member = application.getMember();
         boolean active = member != null && member.getDeletedAt() == null;
         return new AdminCreatorApplication.Detail(
-                application.getId(), application.getName(), active ? member.getNickname() : null,
+                application.getId(), active ? member.getId() : null, application.getName(), active ? member.getNickname() : null,
                 active ? imageUrls.profile(member.getProfileImageKey()) : null,
                 active ? member.getRole() : null,
                 application.getHomepage(), application.getEmail(), application.getStatus(),

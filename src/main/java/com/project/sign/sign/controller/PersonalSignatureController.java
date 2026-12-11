@@ -70,4 +70,10 @@ public class PersonalSignatureController {
     public void representative(@AuthenticationPrincipal Jwt jwt, @PathVariable Long id) {
         signatures.setRepresentative(TokenUtil.parseId(jwt), id);
     }
+
+    @DeleteMapping("/{id}/representative")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void clearRepresentative(@AuthenticationPrincipal Jwt jwt, @PathVariable Long id) {
+        signatures.clearRepresentative(TokenUtil.parseId(jwt), id);
+    }
 }

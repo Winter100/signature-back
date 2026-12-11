@@ -18,7 +18,7 @@ public final class AdminCreatorApplication {
     }
 
     public record Detail(
-            Long id, String name, String currentNickname, String profileImage, Role currentRole,
+            Long id, Long memberId, String name, String currentNickname, String profileImage, Role currentRole,
             String homepage, String email, ApplyStatus status,
             Instant createdAt, String decisionReason, String introduction, Instant canceledAt, Instant firstViewedAt
     ) {

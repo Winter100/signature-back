@@ -70,9 +70,7 @@ public class CreatorService {
     public void creatorApply(Long memberId, CreatorApplyRequest req) {
         Member applicant = lockApplicant(memberId);
         creatorApplyRepository.findFirstByMemberIdOrderByCreatedAtDescIdDesc(memberId).ifPresent(latest -> {
-            boolean canReapply = latest.getStatus() == ApplyStatus.CANCELED ||
-                    (latest.getStatus() == ApplyStatus.REJECTED && latest.getRejectionAcknowledgedAt() != null);
-            if (!canReapply) {
+            if (!canReapply(latest, applicant.getRole())) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "현재 새 크리에이터 신청을 할 수 없습니다.");
             }
         });
@@ -87,9 +85,10 @@ public class CreatorService {
      */
     @Transactional(readOnly = true)
     public CreatorApplyResponse findCreatorApply(Long memberId) {
+        Role role = memberRepository.findByIdAndDeletedAtIsNull(memberId).map(Member::getRole).orElse(null);
         return creatorApplyRepository.findFirstByMemberIdOrderByCreatedAtDescIdDesc(memberId)
                 .filter(application -> application.getStatus() != ApplyStatus.CANCELED)
-                .map(this::applicationResponse)
+                .map(application -> applicationResponse(application, role))
                 .orElseGet(() -> new CreatorApplyResponse(null));
     }
 
@@ -120,13 +119,21 @@ public class CreatorService {
                 .filter(record -> record.getId().equals(applicationId) && record.getStatus() == ApplyStatus.REJECTED)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "확인할 수 있는 최신 거절 신청이 없습니다."));
         latest.acknowledgeRejection();
-        return applicationResponse(latest);
+        return applicationResponse(latest, Role.USER);
     }
 
-    private CreatorApplyResponse applicationResponse(CreatorApply application) {
+    private boolean canReapply(CreatorApply application, Role role) {
+        return role == Role.USER && switch (application.getStatus()) {
+            case CANCELED, ACCEPTED -> true;
+            case REJECTED -> application.getRejectionAcknowledgedAt() != null;
+            case PENDING -> false;
+        };
+    }
+
+    private CreatorApplyResponse applicationResponse(CreatorApply application, Role role) {
         return new CreatorApplyResponse(new CreatorApplyResponse.Application(
                 application.getId(), application.getStatus(), application.getCreatedAt(),
-                application.getRejectionAcknowledgedAt() != null));
+                application.getRejectionAcknowledgedAt() != null, canReapply(application, role)));
     }
 
     private Member lockApplicant(Long memberId) {

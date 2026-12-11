@@ -16,6 +16,7 @@ import com.project.sign.sign.repository.SignatureRepository;
 import com.project.sign.storage.service.ImageUploadService;
 import com.project.sign.storage.service.MemberImageStorage;
 import com.project.sign.storage.service.SignatureImageStorage;
+import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -52,6 +53,7 @@ public class SignService {
     private final MemberImageUrls imageUrls;
     private final SignatureImageStorage signatureImages;
     private final TransactionTemplate transactions;
+    private final EntityManager entityManager;
 
     /**
      * - 사인 요청
@@ -358,13 +360,16 @@ public class SignService {
     public void gift(SignGiftRequest gift, Long creatorId, Long signRequestId) {
         transactions.executeWithoutResult(transaction -> {
             Member creator = requireActiveCreator(creatorId);
-            requirePendingRequest(creator, signRequestRepository.findById(signRequestId));
+            SignRequest request = requirePendingRequest(creator, signRequestRepository.findById(signRequestId));
+            // The HTTP persistence context can outlive both transactions. Reload both rows after R2 preparation.
+            entityManager.detach(request);
+            entityManager.detach(creator);
         });
 
         signatureImages.prepare(creatorId, gift.imageKey());
 
         transactions.executeWithoutResult(transaction -> {
-            Member creator = requireActiveCreator(creatorId);
+            Member creator = lockActiveCreator(creatorId);
             SignRequest signRequest = findPendingRequestForUpdate(creator, signRequestId);
             Member fan = signRequest.getFan();
             String nickname = signRequest.getNickname();
@@ -389,8 +394,15 @@ public class SignService {
      */
     @Transactional
     public void rejectSignRequest(Long creatorId, Long signRequestId) {
-        Member creator = requireActiveCreator(creatorId);
+        Member creator = lockActiveCreator(creatorId);
         findPendingRequestForUpdate(creator, signRequestId).changeStatus(Status.REJECT);
+    }
+
+    private Member lockActiveCreator(Long creatorId) {
+        Member creator = memberRepository.findActiveByIdForUpdate(creatorId)
+                .orElseThrow(() -> new NotFoundException("찾을 수 없는 크리에이터입니다."));
+        creator.hasRole(Role.CREATOR, "크리에이터만 사인 요청을 처리할 수 있습니다.");
+        return creator;
     }
 
     private SignRequest findPendingRequestForUpdate(Member creator, Long signRequestId) {

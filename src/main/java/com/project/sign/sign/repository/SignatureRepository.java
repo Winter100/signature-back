@@ -32,6 +32,22 @@ public interface SignatureRepository extends JpaRepository<Signature, Long> {
             """)
     Optional<UUID> findOwnedImageKey(Long signatureId, Long ownerId);
 
+    @Query("""
+            select count(s) from Signature s
+            where s.creatorId = :creatorId and s.owner.id <> :creatorId
+            """)
+    long countSentGifts(Long creatorId);
+
+    @Query("""
+            select new com.project.sign.sign.repository.SignatureRepository$ReceivedGiftCounts(
+                count(s), count(s.deletedAt))
+            from Signature s
+            where s.owner.id = :ownerId and s.creatorId <> :ownerId
+            """)
+    ReceivedGiftCounts countReceivedGifts(Long ownerId);
+
+    record ReceivedGiftCounts(long total, long deleted) {}
+
     boolean existsByImageKey(UUID imageKey);
 
     @Query("""

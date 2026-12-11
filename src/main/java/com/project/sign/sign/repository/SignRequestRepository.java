@@ -35,6 +35,30 @@ public interface SignRequestRepository extends JpaRepository<SignRequest, Long> 
             """)
     List<RecentActivity.Source> findRecentIncoming(Long memberId, Pageable limit);
 
+    interface StatusCount {
+        Status getStatus();
+        long getCount();
+    }
+
+    @Query("""
+            select s.status as status, count(s) as count from SignRequest s
+            where s.creator.id = :creatorId group by s.status
+            """)
+    List<StatusCount> countByCreatorAndStatus(Long creatorId);
+
+    @Query("""
+            select s.status as status, count(s) as count from SignRequest s
+            where s.fan.id = :fanId group by s.status
+            """)
+    List<StatusCount> countByFanAndStatus(Long fanId);
+
+    @Modifying
+    @Query("""
+            update SignRequest s set s.status = com.project.sign.sign.entities.Status.REJECT
+            where s.creator.id = :creatorId and s.status = com.project.sign.sign.entities.Status.PENDING
+            """)
+    int closePendingByCreator(Long creatorId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from SignRequest s where s.id = :id")
     Optional<SignRequest> findByIdForUpdate(Long id);

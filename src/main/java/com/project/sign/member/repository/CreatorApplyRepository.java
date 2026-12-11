@@ -17,6 +17,7 @@ import java.util.UUID;
 public interface CreatorApplyRepository extends JpaRepository<CreatorApply, Long> {
 
     Optional<CreatorApply> findFirstByMemberIdOrderByCreatedAtDescIdDesc(Long memberId);
+    Optional<CreatorApply> findFirstByMemberIdAndStatusOrderByCreatedAtDescIdDesc(Long memberId, ApplyStatus status);
     long countByStatusAndFirstViewedAtIsNull(ApplyStatus status);
 
     @Query("""

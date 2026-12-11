@@ -687,6 +687,22 @@ class StorageApiTests {
         doReturn(new MemberImageStorage.Image("image/png", bytes)).when(signatureStorage).readPermanent("signatures/" + first);
         mvc.perform(get(path + "/" + firstId + "/image").with(ownJwt)).andExpect(content().bytes(bytes));
 
+        String firstRepresentative = path + "/" + firstId + "/representative";
+        String secondRepresentative = path + "/" + secondId + "/representative";
+        mvc.perform(delete(firstRepresentative)).andExpect(status().isUnauthorized());
+        mvc.perform(delete(firstRepresentative).with(otherJwt)).andExpect(status().isNotFound());
+        mvc.perform(delete(firstRepresentative).with(ownJwt)).andExpect(status().isNoContent());
+        mvc.perform(delete(firstRepresentative).with(ownJwt)).andExpect(status().isNoContent());
+        mvc.perform(get(path).with(ownJwt))
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[?(@.representative == true)]", hasSize(0)))
+                .andExpect(jsonPath("$[1].title").value("Practice"))
+                .andExpect(jsonPath("$[1].description").value("First draft"));
+        mvc.perform(get(path + "/" + firstId).with(ownJwt))
+                .andExpect(jsonPath("$.recording.strokes[0].points[1].time").value(350.0));
+        mvc.perform(get(path + "/" + firstId + "/image").with(ownJwt)).andExpect(content().bytes(bytes));
+        verify(signatureStorage, never()).delete("signatures/" + first);
+
         mvc.perform(put(path + "/" + secondId + "/representative").with(ownJwt)).andExpect(status().isNoContent());
         mvc.perform(put(path + "/" + secondId + "/representative").with(ownJwt)).andExpect(status().isNoContent());
         mvc.perform(get("/api/v1/member/summary").with(ownJwt)).andExpect(status().isOk())
@@ -705,6 +721,20 @@ class StorageApiTests {
             right.get(10, TimeUnit.SECONDS);
         }
         mvc.perform(get(path).with(ownJwt)).andExpect(jsonPath("$[?(@.representative == true)]", hasSize(1)));
+
+        mvc.perform(put(firstRepresentative).with(ownJwt)).andExpect(status().isNoContent());
+        try (var tasks = Executors.newFixedThreadPool(2)) {
+            var clear = tasks.submit(() -> mvc.perform(delete(firstRepresentative).with(ownJwt))
+                    .andExpect(status().isNoContent()));
+            var select = tasks.submit(() -> mvc.perform(put(secondRepresentative).with(ownJwt))
+                    .andExpect(status().isNoContent()));
+            clear.get(10, TimeUnit.SECONDS);
+            select.get(10, TimeUnit.SECONDS);
+        }
+        mvc.perform(delete(firstRepresentative).with(ownJwt)).andExpect(status().isNoContent());
+        mvc.perform(get(path).with(ownJwt))
+                .andExpect(jsonPath("$[0].representative").value(true))
+                .andExpect(jsonPath("$[1].representative").value(false));
 
         String firstPath = path + "/" + firstId;
         String edit = """

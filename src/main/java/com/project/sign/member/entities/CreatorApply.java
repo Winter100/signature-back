@@ -44,6 +44,7 @@ public class CreatorApply {
 
     @Column(length = 500)
     private String decisionReason;
+    private Instant decidedAt;
 
     private Instant rejectionAcknowledgedAt;
 
@@ -66,6 +67,7 @@ public class CreatorApply {
     public void recordDecision(ApplyStatus decision, String reason) {
         this.status = decision;
         this.decisionReason = reason;
+        this.decidedAt = Instant.now();
     }
 
     public void cancel() {
