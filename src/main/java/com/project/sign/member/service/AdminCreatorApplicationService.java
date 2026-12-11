@@ -69,11 +69,7 @@ public class AdminCreatorApplicationService {
             if (applicant == null) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "신청자를 찾을 수 없습니다.");
             }
-            String nickname = application.getName().strip();
-            if (nickname.isBlank() || nickname.length() > Member.MAX_NICKNAME_LENGTH) {
-                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "신청 이름을 닉네임으로 사용할 수 없습니다.");
-            }
-            promoteApplicant(applicant.getId(), nickname);
+            approveApplicant(applicant.getId(), application.getName());
         }
 
         String reason = request.reason() == null ? "" : request.reason().strip();
@@ -85,11 +81,20 @@ public class AdminCreatorApplicationService {
         return toDetail(application);
     }
 
-    private void promoteApplicant(Long memberId, String nickname) {
+    private void approveApplicant(Long memberId, String applicationName) {
         Member member = members.findActiveByIdForUpdate(memberId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "활성 신청자만 승인할 수 있습니다."));
+        if (member.getRole() == Role.CREATOR) {
+            member.approveCreator(member.getNickname());
+            return;
+        }
         if (member.getRole() != Role.USER) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "일반 회원의 신청만 승인할 수 있습니다.");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "일반 회원과 크리에이터의 신청만 승인할 수 있습니다.");
+        }
+
+        String nickname = applicationName.strip();
+        if (nickname.isBlank() || nickname.length() > Member.MAX_NICKNAME_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "신청 이름을 닉네임으로 사용할 수 없습니다.");
         }
         member.approveCreator(nickname);
     }

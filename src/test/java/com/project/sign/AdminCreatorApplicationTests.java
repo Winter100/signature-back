@@ -275,6 +275,25 @@ class AdminCreatorApplicationTests {
     }
 
     @Test
+    void approvesPendingApplicationForExistingCreatorWithoutRenaming() throws Exception {
+        Member applicant = member("existing-creator");
+        long id = application(applicant);
+        jdbc.update("update members set role = 'CREATOR' where id = ?", applicant.getId());
+        jdbc.update("update creator_apply set name = ? where id = ?", "Name from application", id);
+
+        decide(id, auth(99L, Role.ADMIN), "ACCEPTED", "Reviewed")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.currentRole").value("CREATOR"))
+                .andExpect(jsonPath("$.currentNickname").value("existing-creator"))
+                .andExpect(jsonPath("$.decisionReason").value("Reviewed"));
+
+        Member approved = members.findById(applicant.getId()).orElseThrow();
+        assertThat(approved.getNickname()).isEqualTo("existing-creator");
+        assertThat(approved.isCreatorVerified()).isTrue();
+    }
+
+    @Test
     void approvalAndProfileEditLeaveTheApprovedNicknameInPlace() throws Exception {
         Member applicant = member("racing-candidate");
         long id = application(applicant);
