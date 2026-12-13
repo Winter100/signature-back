@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.*;
 public class AdminUserController {
     private final AdminCreatorService users;
 
+    /** 닉네임으로 관리자용 일반 회원 목록을 조회합니다. */
     @GetMapping
     public ResponseEntity<AdminCreator.Directory> list(
             @RequestParam(defaultValue = "USER") AdminUser.DirectoryRole role,
@@ -26,6 +27,7 @@ public class AdminUserController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(users.list(memberRole, nickname, page));
     }
 
+    /** 관리자용 회원 상세 정보를 조회합니다. */
     @GetMapping("/{id}")
     public ResponseEntity<AdminUser.Detail> detail(@PathVariable Long id) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(users.userDetail(id));

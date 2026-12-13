@@ -15,6 +15,15 @@ spring:
   profiles:
     default: dev
 
+  flyway:
+    enabled: false
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
 app:
   jwt:
     access-secret: ${JWT_ACCESS_SECRET_BASE64:}

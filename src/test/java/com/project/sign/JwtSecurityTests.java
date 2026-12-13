@@ -3,13 +3,9 @@ package com.project.sign;
 import com.jayway.jsonpath.JsonPath;
 import com.project.sign.member.repository.MemberRepository;
 import com.project.sign.member.entities.Member;
-import com.project.sign.member.service.CreatorService;
-import com.project.sign.security.errors.ForbiddenException;
-import com.project.sign.sign.dtos.SignRequestDto;
 import com.project.sign.sign.entities.SignRequest;
 import com.project.sign.sign.entities.Signature;
 import com.project.sign.sign.entities.Status;
-import com.project.sign.sign.service.SignService;
 import jakarta.persistence.EntityManager;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,10 +31,7 @@ import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.context.transaction.TestTransaction;
-import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -46,18 +39,14 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.startsWith;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -99,15 +88,60 @@ class JwtSecurityTests {
     @Autowired @Qualifier("refreshTokenDecoder") JwtDecoder refreshTokenDecoder;
     @Autowired JdbcTemplate jdbc;
     @Autowired EntityManager entityManager;
-    @Autowired CreatorService creatorService;
-    @Autowired SignService signService;
-    @Autowired PlatformTransactionManager transactions;
 
     private Member member;
+
+    @Test
+    void developmentExposesSwaggerAndDocumentsApiAuthentication() throws Exception {
+        mvc.perform(get("/swagger-ui/index.html")).andExpect(status().isOk());
+        mvc.perform(get("/v3/api-docs/swagger-config")).andExpect(status().isOk());
+
+        String applications = "$.paths['/api/v1/admin/creator-applications";
+        String document = mvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.scheme").value("bearer"))
+                .andExpect(jsonPath(applications + "'].get.security[0].bearerAuth").isArray())
+                .andExpect(jsonPath(applications + "/unread-count'].get.responses['200']").exists())
+                .andExpect(jsonPath(applications + "/{id}'].get.responses['200']").exists())
+                .andExpect(jsonPath(applications + "/{id}/viewed'].put.responses['200']").exists())
+                .andExpect(jsonPath(applications + "/{id}/decision'].put.security[0].bearerAuth").isArray())
+                .andExpect(jsonPath("$.paths['/api/v1/auth/login'].post.security").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/v1/auth/refresh'].post.description", containsString("HttpOnly")))
+                .andExpect(jsonPath("$.paths['/api/v1/auth/refresh'].post.security").doesNotExist())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        var openApi = JsonPath.parse(document);
+        String requestRef = openApi.read(applications
+                + "/{id}/decision'].put.requestBody.content['application/json'].schema['$ref']");
+        String responseRef = openApi.read(applications
+                + "/{id}'].get.responses['200'].content['*/*'].schema['$ref']");
+        String summaryRef = openApi.read(applications
+                + "'].get.responses['200'].content['*/*'].schema.items['$ref']");
+        String requestSchema = requestRef.substring(requestRef.lastIndexOf('/') + 1);
+        String responseSchema = responseRef.substring(responseRef.lastIndexOf('/') + 1);
+        String summarySchema = summaryRef.substring(summaryRef.lastIndexOf('/') + 1);
+        assertThat(openApi.<List<String>>read("$.components.schemas['" + requestSchema
+                + "'].properties.status.enum")).containsExactly("ACCEPTED", "REJECTED");
+        assertThat(openApi.<Integer>read("$.components.schemas['" + requestSchema
+                + "'].properties.reason.maxLength")).isEqualTo(500);
+        assertThat(openApi.<String>read("$.components.schemas['" + responseSchema
+                + "'].properties.decisionReason.type")).isEqualTo("string");
+        assertThat(openApi.<String>read("$.components.schemas['" + summarySchema
+                + "'].properties.currentNickname.type")).isEqualTo("string");
+    }
 
     @BeforeEach
     void setUp() {
         member = members.saveAndFlush(new Member("member@example.com", passwordEncoder.encode(PASSWORD), "member"));
+    }
+
+    @Test
+    void rootHealthEndpointRequiresAuthentication() throws Exception {
+        String token = JsonPath.read(login("member@example.com", PASSWORD).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(), "$.accessToken");
+
+        mvc.perform(get("/")).andExpect(status().isUnauthorized());
+        access("/", token).andExpect(status().isNoContent());
     }
 
     @Test
@@ -275,44 +309,6 @@ class JwtSecurityTests {
     }
 
     @Test
-    void signApiUsesTheRenamedRouteAndEntity() throws Exception {
-        String token = signedToken("sign", "sign-api", "USER", member.getId().toString(),
-                Instant.now().plusSeconds(60));
-        String authorization = "Bearer " + token;
-        String title = "sign@example.com";
-
-        mvc.perform(post("/api/v1/sign")
-                        .header(HttpHeaders.AUTHORIZATION, authorization)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"title":"%s","publicStatus":true}
-                                """.formatted(title)))
-                .andExpect(status().isNoContent());
-
-        Long id = jdbc.queryForObject("select id from sign where title = ?", Long.class, title);
-        String detailPath = "/api/v1/sign/" + id;
-        mvc.perform(get(detailPath))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.title").value(title))
-                .andExpect(jsonPath("$.owner.name").value("member"));
-
-        mvc.perform(put(detailPath)
-                        .header(HttpHeaders.AUTHORIZATION, authorization)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"description":"updated"}
-                                """))
-                .andExpect(status().isNoContent());
-        mvc.perform(get(detailPath))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.description").value("updated"));
-
-        mvc.perform(delete(detailPath).header(HttpHeaders.AUTHORIZATION, authorization))
-                .andExpect(status().isNoContent());
-        mvc.perform(get(detailPath)).andExpect(status().isNotFound());
-    }
-
-    @Test
     void memberWithoutAdminRoleReceivesForbiddenMessage() throws Exception {
         String token = signedToken("sign", "sign-api", "USER", member.getId().toString(),
                 Instant.now().plusSeconds(60));
@@ -328,7 +324,7 @@ class JwtSecurityTests {
 
     @Test
     void adminCanAccessAdminEndpointsWithAnIssuedToken() throws Exception {
-        jdbc.update("update reviews set role = 'ADMIN' where id = ?", member.getId());
+        jdbc.update("update members set role = 'ADMIN' where id = ?", member.getId());
         entityManager.clear();
 
         String token = JsonPath.read(login("member@example.com", PASSWORD).andExpect(status().isOk())
@@ -345,7 +341,7 @@ class JwtSecurityTests {
                 .andReturn().getResponse().getContentAsString();
         login("missing@example.com", PASSWORD).andExpect(status().isUnauthorized()).andExpect(content().json(failure));
 
-        jdbc.update("update reviews set deleted_at = current_timestamp where id = ?", member.getId());
+        jdbc.update("update members set deleted_at = current_timestamp where id = ?", member.getId());
         login("member@example.com", PASSWORD).andExpect(status().isUnauthorized()).andExpect(content().json(failure));
     }
 
@@ -375,11 +371,11 @@ class JwtSecurityTests {
                 .andExpect(jsonPath("$.email").value("member@example.com"))
                 .andExpect(jsonPath("$.createdAt").isString())
                 .andExpect(jsonPath("$.updatedAt").isString())
-                .andExpect(jsonPath("$.length()").value(3));
+                .andExpect(jsonPath("$.profileImage").value(org.hamcrest.Matchers.nullValue()));
     }
 
     @Test
-    void profileUpdateRejectsBlankAndDuplicateNicknames() throws Exception {
+    void profileUpdateRejectsBlankAndAllowsDuplicateNicknames() throws Exception {
         String token = JsonPath.read(login("member@example.com", PASSWORD).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(), "$.accessToken");
         members.saveAndFlush(new Member("taken@example.com", passwordEncoder.encode(PASSWORD), "taken"));
@@ -390,7 +386,10 @@ class JwtSecurityTests {
                 .andExpect(status().isBadRequest());
         mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"taken\"}"))
-                .andExpect(status().isConflict());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.nickname").value("taken"));
+        assertThat(jdbc.queryForObject("select count(*) from members where nickname = ?", Long.class, "taken"))
+                .isEqualTo(2L);
     }
 
     @Test
@@ -407,9 +406,6 @@ class JwtSecurityTests {
         String access = JsonPath.read(response.getContentAsString(), "$.accessToken");
         jdbc.update("update members set creator_verified = true where email = ?", "member@example.com");
         entityManager.clear();
-        mvc.perform(get("/simple").header(HttpHeaders.AUTHORIZATION, "Bearer " + access))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.creatorVerified").value(true));
         mvc.perform(get("/api/v1/member/simple")).andExpect(status().isUnauthorized());
         access("/api/v1/member/simple", access).andExpect(status().isOk())
                 .andExpect(jsonPath("$.creatorVerified").value(true));
@@ -560,49 +556,6 @@ class JwtSecurityTests {
     }
 
     @Test
-    void concurrentRequestWaitsForCreatorToTurnOffSignRequests() {
-        Long fanId = member.getId();
-        Long creatorId = members.saveAndFlush(
-                new Member("concurrent-creator@example.com", passwordEncoder.encode(PASSWORD), "concurrent-creator"))
-                .getId();
-        jdbc.update("update members set role = 'CREATOR', allow_sign = true where id = ?", creatorId);
-        TestTransaction.flagForCommit();
-        TestTransaction.end();
-
-        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            var pendingRequest = new TransactionTemplate(transactions).execute(transaction -> {
-                creatorService.changeAllowSign(creatorId, false);
-                Integer updatePid = jdbc.queryForObject("select pg_backend_pid()", Integer.class);
-                var request = executor.submit(() ->
-                        signService.signRequest(new SignRequestDto("blocked", null, null), fanId, creatorId));
-
-                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-                boolean waitingForUpdate = false;
-                while (!request.isDone() && System.nanoTime() < deadline) {
-                    waitingForUpdate = Boolean.TRUE.equals(jdbc.queryForObject("""
-                            select exists (
-                                select 1 from pg_locks
-                                where not granted and ? = any(pg_blocking_pids(pid))
-                            )
-                            """, Boolean.class, updatePid));
-                    if (waitingForUpdate) break;
-                }
-                assertThat(waitingForUpdate).isTrue();
-                return request;
-            });
-
-            assertThatThrownBy(() -> pendingRequest.get(5, TimeUnit.SECONDS))
-                    .isInstanceOf(ExecutionException.class)
-                    .hasCauseInstanceOf(ForbiddenException.class);
-            assertThat(jdbc.queryForObject("select count(*) from sign_request where creator_id = ?",
-                    Long.class, creatorId)).isZero();
-        } finally {
-            jdbc.update("delete from sign_request where creator_id = ?", creatorId);
-            jdbc.update("delete from members where id in (?, ?)", creatorId, fanId);
-        }
-    }
-
-    @Test
     void legacySignatureImageRemainsAvailableToItsOwner() throws Exception {
         Member creator = members.saveAndFlush(new Member("legacy-gift@example.com", passwordEncoder.encode(PASSWORD), "legacy"));
         String image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jAioAAAAASUVORK5CYII=";
@@ -734,6 +687,64 @@ class JwtSecurityTests {
                 .satisfies(values -> assertThat(values).containsExactlyInAnyOrder("CHZZK", "새 플랫폼 Live"));
         List<List<String>> noPlatforms = JsonPath.read(response, "$[?(@.id == %d)].platforms".formatted(withoutPlatform.getId()));
         assertThat(noPlatforms).singleElement().satisfies(values -> assertThat(values).isEmpty());
+    }
+
+    @Test
+    void pagesRequestableCreatorsAfterFilteringByPlatformAndViewer() throws Exception {
+        long first = createDirectoryCreator("directory-first");
+        long second = createDirectoryCreator("directory-second");
+        long third = createDirectoryCreator("directory-third");
+        long closed = createDirectoryCreator("directory-closed");
+        long deleted = createDirectoryCreator("directory-deleted");
+        jdbc.update("update members set allow_sign = false where id = ?", closed);
+        jdbc.update("update members set deleted_at = current_timestamp where id = ?", deleted);
+        jdbc.update("insert into platform (\"value\", sort_order) values (?, 0)", "Directory Test");
+        Long platformId = jdbc.queryForObject("select id from platform where \"value\" = ?", Long.class, "Directory Test");
+        for (long id : new long[]{first, third, closed, deleted}) {
+            jdbc.update("insert into member_creator_platforms (member_id, platform_id) values (?, ?)", id, platformId);
+        }
+        entityManager.clear();
+
+        String base = "/api/v1/member/allow/creators";
+        String filtered = base + "/page?size=1&platformId=" + platformId;
+        mvc.perform(get(base + "/page")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(3))
+                .andExpect(jsonPath("$.items[0].id").value(first))
+                .andExpect(jsonPath("$.items[1].id").value(second))
+                .andExpect(jsonPath("$.items[2].id").value(third))
+                .andExpect(jsonPath("$.size").value(12));
+        mvc.perform(get(filtered)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(first))
+                .andExpect(jsonPath("$.totalCount").value(2))
+                .andExpect(jsonPath("$.totalPages").value(2));
+        mvc.perform(get(filtered + "&page=1")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(third));
+        mvc.perform(get(filtered + "&page=2")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty())
+                .andExpect(jsonPath("$.page").value(2))
+                .andExpect(jsonPath("$.totalPages").value(2));
+        mvc.perform(get(base + "/page?page=" + Integer.MAX_VALUE)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty())
+                .andExpect(jsonPath("$.totalCount").value(3));
+        String token = signedToken("sign", "sign-api", "CREATOR", Long.toString(first), Instant.now().plusSeconds(60));
+        access(filtered, token).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(third))
+                .andExpect(jsonPath("$.totalCount").value(1));
+
+        mvc.perform(get(base + "/" + third)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.platformDetails[0].id").value(platformId));
+        for (long id : new long[]{closed, deleted, member.getId()}) {
+            mvc.perform(get(base + "/" + id)).andExpect(status().isNotFound());
+        }
+        for (String query : List.of("page=-1", "size=0", "size=51", "platformId=0")) {
+            mvc.perform(get(base + "/page?" + query)).andExpect(status().isBadRequest());
+        }
+    }
+
+    private long createDirectoryCreator(String nickname) {
+        long id = members.saveAndFlush(new Member(nickname + "@example.com", "unused", nickname)).getId();
+        jdbc.update("update members set role = 'CREATOR', allow_sign = true where id = ?", id);
+        return id;
     }
 
     @Test

@@ -28,6 +28,7 @@ public class StorageController {
 
     private final ImageUploadService imageUploadService;
 
+    /** 이미지 업로드용 서명 URL을 발급합니다. */
     @PostMapping(path = UPLOADS_PATH)
     ResponseEntity<ImageUploadResponse> issue(
             @AuthenticationPrincipal Jwt jwt,
@@ -38,6 +39,7 @@ public class StorageController {
         return ResponseEntity.status(HttpStatus.CREATED).body(issued);
     }
 
+    /** 이미지 업로드 완료를 확인합니다. */
     @PostMapping(path = COMPLETE_UPLOAD_PATH)
     ResponseEntity<CompleteImageUploadResponse> complete(
             @AuthenticationPrincipal Jwt jwt,

@@ -16,6 +16,7 @@ public class MemberDetailsService implements UserDetailsService {
     private final MemberRepository memberRepository;
     private final MemberImageUrls imageUrls;
 
+    /** 이메일로 활성 회원의 인증 정보를 조회합니다. */
     @Override
     public UserDetails loadUserByUsername(String email) {
         Member member = memberRepository.findByEmailAndDeletedAtIsNull(email)

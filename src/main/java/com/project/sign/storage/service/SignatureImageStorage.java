@@ -39,6 +39,7 @@ public class SignatureImageStorage {
         this.personalSignatures = personalSignatures;
     }
 
+    /** 업로드한 사인 이미지를 연결할 수 있도록 준비합니다. */
     public void prepare(Long ownerId, UUID key) {
         ImageUpload upload = uploads.findByIdAndOwnerId(key, ownerId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "업로드 키를 찾을 수 없습니다."));
@@ -51,6 +52,7 @@ public class SignatureImageStorage {
         requireStorage().promote(upload.getObjectKey(), OBJECT_PREFIX + key);
     }
 
+    /** 검증된 사인 이미지 업로드를 연결 상태로 표시합니다. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void attach(Long ownerId, UUID key) {
         if (uploads.markAttached(key, ownerId, ImagePurpose.SIGNATURE, Instant.now()) != 1) {
@@ -58,22 +60,26 @@ public class SignatureImageStorage {
         }
     }
 
+    /** 소유한 보관 사인의 이미지를 저장소에서 읽습니다. */
     public MemberImageStorage.Image read(Long ownerId, Long signatureId) {
         UUID key = signatures.findOwnedImageKey(signatureId, ownerId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         return readGiftImage(key);
     }
 
+    /** 키로 선물 사인 이미지를 저장소에서 읽습니다. */
     public MemberImageStorage.Image readGiftImage(UUID key) {
         return requireStorage().readPermanent(OBJECT_PREFIX + key);
     }
 
+    /** 소유한 개인 사인의 이미지를 저장소에서 읽습니다. */
     public MemberImageStorage.Image readPersonal(Long ownerId, Long signatureId) {
         UUID key = personalSignatures.findOwnedImageKey(signatureId, ownerId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         return requireStorage().readPermanent(OBJECT_PREFIX + key);
     }
 
+    /** 오래된 미참조 사인 이미지를 정리합니다. */
     @Scheduled(initialDelayString = "PT1M", fixedDelayString = "PT24H")
     void deleteUnreferencedImages() {
         R2Storage r2 = storage.getIfAvailable();
@@ -95,11 +101,13 @@ public class SignatureImageStorage {
             try {
                 r2.delete(object.key());
             } catch (SdkException e) {
-                log.warn("R2 signature image deletion will be retried for {}", key, e);
+                log.warn("event=storage.r2.delete_retry job=unreferenced_signature_image_cleanup exceptionType={}",
+                        e.getClass().getSimpleName());
             }
         });
     }
 
+    /** 사인 이미지 저장소가 설정되어 있는지 확인합니다. */
     private R2Storage requireStorage() {
         R2Storage r2 = storage.getIfAvailable();
         if (r2 == null) {
@@ -108,6 +116,7 @@ public class SignatureImageStorage {
         return r2;
     }
 
+    /** 잘못된 사인 이미지 업로드를 나타내는 예외를 생성합니다. */
     private static ResponseStatusException invalidUpload() {
         return new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "사용할 수 없는 사인 이미지 키입니다.");
     }

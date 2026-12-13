@@ -44,6 +44,14 @@ import java.util.List;
 @EnableMethodSecurity
 class SecurityConfig {
 
+    static final List<String> PUBLIC_GET_PATHS = List.of(
+            MemberController.ALLOW_CREATOR_PATH, MemberController.REQUESTABLE_CREATOR_PAGE,
+            MemberController.REQUESTABLE_CREATOR_DETAIL, MemberController.PUBLIC_PROFILE_IMAGE,
+            MemberController.PUBLIC_PLATFORM_IMAGE, CreatorController.PLATFORM);
+    static final List<String> PUBLIC_POST_PATHS = List.of(
+            AuthController.LOGIN_PATH, AuthController.REGISTER_PATH,
+            AuthController.REFRESH_PATH, AuthController.LOGOUT_PATH);
+
     @Bean
     @Order(1)
     @Profile("dev & !prod")
@@ -60,6 +68,7 @@ class SecurityConfig {
 
     @Bean
     SecurityFilterChain apiSecurity(HttpSecurity http, CorsConfigurationSource apiCors, JsonMapper jsonMapper,
+                                    Environment environment,
                                     @Value("${spring.h2.console.path:/h2-console}") String consolePath)
             throws Exception {
         JwtGrantedAuthoritiesConverter authorities = new JwtGrantedAuthoritiesConverter();
@@ -89,16 +98,17 @@ class SecurityConfig {
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable)
-                .authorizeHttpRequests(auth -> auth
-                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers(PathPatternRequestMatcher.pathPattern(consolePath + "/**")).denyAll()
-                        .requestMatchers(HttpMethod.GET, MemberController.ALLOW_CREATOR_PATH,
-                                MemberController.PUBLIC_PROFILE_IMAGE, MemberController.PUBLIC_PLATFORM_IMAGE,
-                                CreatorController.PLATFORM).permitAll()
-                        .requestMatchers(HttpMethod.POST, AuthController.LOGIN_PATH, AuthController.REGISTER_PATH,
-                                AuthController.REFRESH_PATH, AuthController.LOGOUT_PATH).permitAll()
-                        .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
-                        .anyRequest().authenticated())
+                .authorizeHttpRequests(auth -> {
+                    auth.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                            .requestMatchers(PathPatternRequestMatcher.pathPattern(consolePath + "/**")).denyAll();
+                    if (environment.matchesProfiles("dev & !prod")) {
+                        auth.requestMatchers(HttpMethod.GET, OpenApiConfig.DOCUMENTATION_PATHS).permitAll();
+                    }
+                    auth.requestMatchers(HttpMethod.GET, PUBLIC_GET_PATHS.toArray(String[]::new)).permitAll()
+                            .requestMatchers(HttpMethod.POST, PUBLIC_POST_PATHS.toArray(String[]::new)).permitAll()
+                            .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
+                            .anyRequest().authenticated();
+                })
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler))

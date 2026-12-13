@@ -32,6 +32,7 @@ public class AuthController {
         this.secureRefreshCookie = secureRefreshCookie;
     }
 
+    /** 로그인 결과를 반환하고 갱신 토큰 쿠키를 설정합니다. */
     @PostMapping(path = LOGIN_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<AuthResult> login(@Valid @RequestBody LoginRequest request) {
         AuthService.LoginResult result = authService.login(request.email(), request.password());
@@ -44,12 +45,14 @@ public class AuthController {
                 .body(AuthResult.from(result.response(), result.simpleMember()));
     }
 
+    /** 회원 가입을 처리합니다. */
     @PostMapping(REGISTER_PATH)
     ResponseEntity<RegisterResponse> register(@Valid @RequestBody RegisterRequest request) {
         Long memberId = authService.register(request.email(), request.password(), request.nickname());
         return ResponseEntity.status(HttpStatus.CREATED).body(new RegisterResponse(memberId));
     }
 
+    /** 갱신 토큰 쿠키를 만료시킵니다. */
     @PostMapping(path = LOGOUT_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<Void> logout() {
         return ResponseEntity.noContent()
@@ -58,6 +61,7 @@ public class AuthController {
                 .build();
     }
 
+    /** 갱신 토큰 쿠키 빌더에 공통 속성을 설정합니다. */
     private ResponseCookie.ResponseCookieBuilder refreshCookie(String value) {
         return ResponseCookie.from(REFRESH_COOKIE_NAME, value)
                 .httpOnly(true)
@@ -66,6 +70,7 @@ public class AuthController {
                 .path(REFRESH_PATH);
     }
 
+    /** 갱신 토큰 쿠키로 새 액세스 토큰을 발급합니다. */
     @PostMapping(path = REFRESH_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<AuthService.AccessTokenResult> refresh(
             @CookieValue(name = REFRESH_COOKIE_NAME, required = false) String refreshToken) {

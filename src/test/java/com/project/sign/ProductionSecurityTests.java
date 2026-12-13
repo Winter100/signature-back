@@ -10,6 +10,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
@@ -21,7 +22,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.url=jdbc:h2:mem:prod-security-test",
         "spring.datasource.username=sa",
         "spring.datasource.password=",
-        "spring.jpa.hibernate.ddl-auto=create-drop"
+        "spring.jpa.hibernate.ddl-auto=create-drop",
+        "spring.flyway.enabled=false"
 })
 @ActiveProfiles("prod")
 @AutoConfigureMockMvc
@@ -34,6 +36,15 @@ class ProductionSecurityTests {
     void productionDoesNotRegisterOrExposeTheH2Console() throws Exception {
         assertThat(context.containsBean("h2Console")).isFalse();
         mvc.perform(get("/h2-console/")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void productionDoesNotServeSwaggerEvenWithAuthentication() throws Exception {
+        for (String path : new String[]{"/swagger-ui.html", "/swagger-ui/index.html", "/v3/api-docs",
+                "/v3/api-docs.yaml", "/v3/api-docs/swagger-config"}) {
+            mvc.perform(get(path)).andExpect(status().isUnauthorized());
+            mvc.perform(get(path).with(jwt())).andExpect(status().isNotFound());
+        }
     }
 
     @Test

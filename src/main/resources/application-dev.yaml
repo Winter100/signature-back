@@ -25,6 +25,14 @@ spring:
     activate:
       on-profile: "dev & !prod"
 
+springdoc:
+  use-fqn: true
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+    disable-swagger-default-url: true
+
 app:
   cors:
     frontend-origin: "${FRONTEND_ORIGIN}"

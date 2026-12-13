@@ -13,6 +13,8 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -35,11 +37,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "JWT_REFRESH_SECRET_BASE64=" + SignApplicationTests.TEST_REFRESH_KEY,
         "storage.r2.bucket=false",
         "STORAGE_R2_PUBLIC_BASE_URL=https://images.example.test",
-        "spring.datasource.url=jdbc:h2:mem:admin-applications;MODE=PostgreSQL",
-        "spring.datasource.driver-class-name=org.h2.Driver",
-        "spring.datasource.username=sa",
-        "spring.datasource.password=",
-        "spring.jpa.hibernate.ddl-auto=create-drop"
+        "spring.jpa.hibernate.ddl-auto=create-drop",
+        "spring.flyway.enabled=false"
 })
 @ActiveProfiles("prod")
 @AutoConfigureMockMvc
@@ -49,6 +48,23 @@ class AdminCreatorApplicationTests {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired MemberRepository members;
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry properties) {
+        String postgres = System.getenv("SIGN_APPLICATION_TEST_POSTGRES_URL");
+        if (postgres == null) {
+            properties.add("spring.datasource.url", () -> "jdbc:h2:mem:admin-applications;MODE=PostgreSQL");
+            properties.add("spring.datasource.username", () -> "sa");
+            properties.add("spring.datasource.password", () -> "");
+            return;
+        }
+        if (!postgres.matches("jdbc:postgresql://(?:localhost|127\\.0\\.0\\.1)(?::[0-9]+)?/sign_creator_application_test")) {
+            throw new IllegalArgumentException("Use a disposable local sign_creator_application_test database.");
+        }
+        properties.add("spring.datasource.url", () -> postgres);
+        properties.add("spring.datasource.username", () -> System.getenv("SIGN_APPLICATION_TEST_POSTGRES_USER"));
+        properties.add("spring.datasource.password", () -> System.getenv("SIGN_APPLICATION_TEST_POSTGRES_PASSWORD"));
+    }
 
     @Test
     void listsAndReviewsApplicationsWithoutExposingTheReasonToApplicants() throws Exception {

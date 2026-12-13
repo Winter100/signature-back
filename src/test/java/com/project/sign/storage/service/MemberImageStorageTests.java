@@ -4,7 +4,11 @@ import com.project.sign.member.repository.MemberRepository;
 import com.project.sign.storage.repository.ImageDeletionRepository;
 import com.project.sign.storage.repository.ImageUploadRepository;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.transaction.support.TransactionTemplate;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
@@ -21,6 +25,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
@@ -34,6 +39,25 @@ class MemberImageStorageTests {
         try (var r2 = new R2Storage("test", client, mock(S3Presigner.class))) {
             r2.delete("members/profile/missing");
         }
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void logsStorageOutageOnceWithoutRawSdkDetails(CapturedOutput output) {
+        S3Client client = mock(S3Client.class);
+        String privateUrl = "https://storage.example/private?X-Amz-Signature=secret";
+        when(client.copyObject(org.mockito.ArgumentMatchers.<Consumer<CopyObjectRequest.Builder>>any()))
+                .thenThrow(S3Exception.builder().statusCode(503).requestId("r2-test-id").message(privateUrl).build());
+        try (var r2 = new R2Storage("test", client, mock(S3Presigner.class))) {
+            assertThatThrownBy(() -> r2.promote("staging/private-source", "members/profile/private-target"))
+                    .isInstanceOfSatisfying(ResponseStatusException.class,
+                            error -> assertThat(error.getStatusCode().value()).isEqualTo(503));
+        }
+
+        assertThat(output.getOut().lines().filter(line -> line.contains("event=storage.r2.unavailable")))
+                .singleElement().asString()
+                .contains("operation=copy", "exceptionType=S3Exception", "storageStatus=503", "storageRequestId=r2-test-id")
+                .doesNotContain(privateUrl, "private-source", "private-target");
     }
 
     @Test

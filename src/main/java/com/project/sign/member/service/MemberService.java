@@ -14,6 +14,8 @@ import com.project.sign.sign.repository.SignatureRepository;
 import com.project.sign.storage.service.MemberImageStorage;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -43,23 +45,40 @@ public class MemberService {
     private final TransactionTemplate transactions;
     private final MemberImageUrls imageUrls;
 
-    /**
-     * 간단한 멤버 정보 조회
-     */
+    /** 회원의 기본 정보를 조회합니다. */
     @Transactional(readOnly = true)
     public SimpleMemberResponse simpleMember(Long memberId) {
         return simpleResponse(findActive(memberId));
     }
 
-    /**
-     * 사인 요청을 허락한 모든 크리에이터 조회
-     */
+    /** 사인 요청을 받는 크리에이터 목록을 조회합니다. */
     @Transactional(readOnly = true)
     public List<AllowSignCreatorResponse> findAllByAllowSignCreator() {
-        List<Member> creators = memberRepository.findAllByAllowAndRole(true, Role.CREATOR);
-        if (creators.isEmpty()) {
-            return List.of();
-        }
+        return toCreatorResponses(memberRepository.findAllByAllowAndRole(true, Role.CREATOR));
+    }
+
+    /** 플랫폼 조건과 조회 회원을 반영해 신청 가능 크리에이터를 조회합니다. */
+    @Transactional(readOnly = true)
+    public RequestableCreatorPage requestableCreators(int page, int size, Long platformId, Long viewerId) {
+        PageRequest pagination = PageRequest.of(page, size);
+        // JPA accepts an int offset even though the page request can represent larger offsets.
+        Page<Member> result = pagination.getOffset() > Integer.MAX_VALUE
+                ? new PageImpl<>(List.of(), pagination, memberRepository.countRequestableCreators(Role.CREATOR, viewerId, platformId))
+                : memberRepository.findRequestableCreators(Role.CREATOR, viewerId, platformId, pagination);
+        return new RequestableCreatorPage(toCreatorResponses(result.getContent()), result.getTotalElements(),
+                result.getNumber(), result.getSize(), result.getTotalPages());
+    }
+
+    /** 지정한 크리에이터가 사인 요청을 받는지 확인해 정보를 반환합니다. */
+    @Transactional(readOnly = true)
+    public AllowSignCreatorResponse requestableCreator(Long id) {
+        Member creator = memberRepository.findByIdAndRoleAndAllowSignTrueAndDeletedAtIsNull(id, Role.CREATOR)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        return toCreatorResponses(List.of(creator)).getFirst();
+    }
+
+    /** 크리에이터와 플랫폼 정보를 목록 응답으로 변환합니다. */
+    private List<AllowSignCreatorResponse> toCreatorResponses(List<Member> creators) {
         List<Long> creatorIds = creators.stream().map(Member::getId).toList();
         var platformsByMemberId = platformsForMembers(creatorIds);
         return creators.stream()
@@ -72,6 +91,7 @@ public class MemberService {
                 .toList();
     }
 
+    /** 회원별로 선택한 플랫폼을 묶어 조회합니다. */
     Map<Long, List<CreatorPlatformResponse>> platformsForMembers(List<Long> memberIds) {
         if (memberIds.isEmpty()) {
             return Map.of();
@@ -87,9 +107,7 @@ public class MemberService {
                         }, Collectors.toUnmodifiableList())));
     }
 
-    /**
-     * 내 활용 요약 조회
-     */
+    /** 보낸 사인 요청 수와 보관한 사인 수를 집계합니다. */
     @Transactional(readOnly = true)
     public PlaySummaryResponse playSummary(Long memberId) {
         PlaySummaryResponse.Counts counts = memberRepository.getPlaySummary(memberId)
@@ -118,9 +136,7 @@ public class MemberService {
     }
 
 
-    /**
-     * 내 프로필 조회
-     */
+    /** 활성 회원의 프로필을 조회합니다. */
     @Transactional(readOnly = true)
     public MemberProfileResponse profile(Long memberId) {
         Member member = findActive(memberId);
@@ -132,6 +148,7 @@ public class MemberService {
         );
     }
 
+    /** 프로필에 연결할 이미지를 준비하고 변경을 저장합니다. */
     public SimpleMemberResponse updateProfile(Long memberId, UpdateProfileRequest request) {
         UUID key = request.profileImageKey();
         if (key != null && !memberRepository.existsByIdAndProfileImageKeyAndDeletedAtIsNull(memberId, key)) {
@@ -143,6 +160,7 @@ public class MemberService {
         return transactions.execute(status -> saveProfile(memberId, request));
     }
 
+    /** 프로필 정보를 변경하고 이미지 연결을 갱신합니다. */
     private SimpleMemberResponse saveProfile(Long memberId, UpdateProfileRequest request) {
         Member member = memberRepository.findActiveByIdForUpdate(memberId)
                 .orElseThrow(MemberService::memberNotFound);
@@ -179,15 +197,18 @@ public class MemberService {
         return simpleResponse(member);
     }
 
+    /** 활성 회원을 조회합니다. */
     private Member findActive(Long memberId) {
         return memberRepository.findByIdAndDeletedAtIsNull(memberId)
                 .orElseThrow(MemberService::memberNotFound);
     }
 
+    /** 활성 회원을 찾을 수 없다는 예외를 생성합니다. */
     private static ResponseStatusException memberNotFound() {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, "유저를 찾을 수 없습니다.");
     }
 
+    /** 회원 기본 정보와 이미지 URL을 응답으로 변환합니다. */
     private SimpleMemberResponse simpleResponse(Member member) {
         return new SimpleMemberResponse(member.getId(), member.getNickname(), imageUrls.profile(member.getProfileImageKey()),
                 member.getRole(), member.getCreatedAt(), member.getAllowSign(), member.isCreatorVerified());

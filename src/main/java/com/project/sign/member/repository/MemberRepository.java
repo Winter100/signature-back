@@ -37,6 +37,24 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
             """)
     List<Member> findAllByAllowAndRole(Boolean allow, Role role);
 
+    String REQUESTABLE_CREATOR_FILTER = """
+            from Member m
+            where m.role = :role and m.allowSign = true and m.deletedAt is null
+            and m.id <> coalesce(:viewerId, 0L)
+            and (coalesce(:platformId, 0L) = 0L or exists (
+                select 1 from MemberCreatorPlatform link
+                where link.member = m and link.platform.id = :platformId
+            ))
+            """;
+
+    @Query("select m " + REQUESTABLE_CREATOR_FILTER + " order by m.id")
+    Page<Member> findRequestableCreators(Role role, Long viewerId, Long platformId, Pageable pageable);
+
+    @Query("select count(m) " + REQUESTABLE_CREATOR_FILTER)
+    long countRequestableCreators(Role role, Long viewerId, Long platformId);
+
+    Optional<Member> findByIdAndRoleAndAllowSignTrueAndDeletedAtIsNull(Long id, Role role);
+
     /**
      * 활용 요약
      */

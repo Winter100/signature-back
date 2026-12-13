@@ -13,6 +13,9 @@ import com.project.sign.storage.entities.ImageUpload;
 import com.project.sign.storage.repository.ImageDeletionRepository;
 import com.project.sign.storage.repository.ImageUploadRepository;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -42,6 +45,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -70,6 +74,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.username=${STORAGE_TEST_DB_USER:sa}",
         "spring.datasource.password=${STORAGE_TEST_DB_PASSWORD:}",
         "spring.jpa.hibernate.ddl-auto=${STORAGE_TEST_DDL_MODE:create-drop}",
+        "spring.flyway.enabled=false",
         "storage.r2.bucket=test",
         "storage.r2.endpoint=https://test-account.r2.cloudflarestorage.com",
         "storage.r2.access-key-id=test",
@@ -242,6 +247,24 @@ class StorageApiTests {
     }
 
     @Test
+    void deletingAnAlreadyDeletedGiftLeavesTheOriginalDeletionTime() throws Exception {
+        long senderId = createMember("repeat-delete-sender");
+        long ownerId = createMember("repeat-delete-owner");
+        Member sender = members.findById(senderId).orElseThrow();
+        Member owner = members.findById(ownerId).orElseThrow();
+        Long giftId = signatures.saveAndFlush(Signature.gift("Recipient", null, sender, owner, UUID.randomUUID())).getId();
+        String path = "/api/v1/sign/" + giftId;
+        var auth = jwt().jwt(token -> token.subject(Long.toString(ownerId)));
+
+        mvc.perform(delete(path).with(auth)).andExpect(status().isNoContent());
+        var deletedAt = signatures.findById(giftId).orElseThrow().getDeletedAt();
+
+        assertThatThrownBy(() -> mvc.perform(delete(path).with(auth)))
+                .hasRootCauseInstanceOf(IllegalStateException.class);
+        assertThat(signatures.findById(giftId).orElseThrow().getDeletedAt()).isEqualTo(deletedAt);
+    }
+
+    @Test
     void rejectingRequestsStaysPrivateAndDoesNotResetTheDailyLimit() throws Exception {
         long fan = createMember("reject-sign-fan");
         long creator = createMember("reject-sign-creator");
@@ -311,7 +334,8 @@ class StorageApiTests {
     }
 
     @Test
-    void giftsExactlyOnceUsingVerifiedImageAndOnlyTheFanCanReadIt() throws Exception {
+    @ExtendWith(OutputCaptureExtension.class)
+    void giftsExactlyOnceUsingVerifiedImageAndOnlyTheFanCanReadIt(CapturedOutput output) throws Exception {
         long fan = createMember("r2-gift-fan");
         long creator = createMember("r2-gift-creator");
         long other = createMember("r2-gift-other");
@@ -335,6 +359,7 @@ class StorageApiTests {
         sendGift(path, creator, pending).andExpect(status().isUnprocessableContent());
         sendGift(path, creator, profile).andExpect(status().isUnprocessableContent());
         sendGift(path, creator, expired).andExpect(status().isGone());
+        assertThat(output.getOut()).doesNotContain("event=sign.gift.completed", "event=storage.r2.unavailable");
         assertThat(jdbc.queryForObject("select status from sign_request where id = ?", String.class, requestId))
                 .isEqualTo("PENDING");
 
@@ -350,6 +375,10 @@ class StorageApiTests {
                 select id, sign_image_key, sign_image, message, nickname, creator_nickname
                 from signature where creator_id = ? and owner_id = ?
                 """, creator, fan);
+        assertThat(output.getOut().lines().filter(line -> line.contains("event=sign.gift.completed")))
+                .singleElement().asString()
+                .contains("signRequestId=" + requestId, "signatureId=" + gift.get("id"), "creatorId=" + creator)
+                .doesNotContain("Thank you!", "Alex");
         UUID attached = (UUID) gift.get("sign_image_key");
         assertThat(attached).isIn(first, second);
         assertThat(gift).containsEntry("sign_image", null).containsEntry("message", "Thank you!")

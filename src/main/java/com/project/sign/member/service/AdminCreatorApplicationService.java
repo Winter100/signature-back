@@ -1,5 +1,6 @@
 package com.project.sign.member.service;
 
+import com.project.sign.logging.CommitLog;
 import com.project.sign.member.MemberImageUrls;
 import com.project.sign.member.dtos.AdminCreatorApplication;
 import com.project.sign.member.entities.ApplyStatus;
@@ -12,6 +13,7 @@ import com.project.sign.member.entities.Role;
 import com.project.sign.member.repository.CreatorApplyRepository;
 import com.project.sign.member.repository.MemberRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +22,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.List;
 
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class AdminCreatorApplicationService {
     private final CreatorApplyRepository applications;
@@ -27,6 +30,7 @@ public class AdminCreatorApplicationService {
     private final MemberActivityRepository activities;
     private final MemberImageUrls imageUrls;
 
+    /** 상태별 크리에이터 신청을 조회해 요약으로 변환합니다. */
     @Transactional(readOnly = true)
     public List<AdminCreatorApplication.Summary> list(ApplyStatus status) {
         return applications.findSummariesByStatus(status).stream()
@@ -36,16 +40,19 @@ public class AdminCreatorApplicationService {
                 .toList();
     }
 
+    /** 크리에이터 신청의 상세 응답을 생성합니다. */
     @Transactional(readOnly = true)
     public AdminCreatorApplication.Detail detail(Long id) {
         return toDetail(applications.findById(id).orElseThrow(this::notFound));
     }
 
+    /** 미열람 신청 수를 집계합니다. */
     @Transactional(readOnly = true)
     public AdminCreatorApplication.UnreadCount unreadCount() {
         return new AdminCreatorApplication.UnreadCount(applications.countByStatusAndFirstViewedAtIsNull(ApplyStatus.PENDING));
     }
 
+    /** 신청 열람 시각을 기록합니다. */
     @Transactional
     public AdminCreatorApplication.Detail markViewed(Long id) {
         CreatorApply application = applications.findByIdForUpdate(id).orElseThrow(this::notFound);
@@ -53,8 +60,9 @@ public class AdminCreatorApplicationService {
         return toDetail(application);
     }
 
+    /** 신청 심사 결과와 처리 정보를 저장합니다. */
     @Transactional
-    public AdminCreatorApplication.Detail decide(Long id, AdminCreatorApplication.DecisionRequest request) {
+    public AdminCreatorApplication.Detail decide(Long id, Long administratorId, AdminCreatorApplication.DecisionRequest request) {
         CreatorApply application = applications.findByIdForUpdate(id).orElseThrow(this::notFound);
         if (application.getStatus() != ApplyStatus.PENDING) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 처리된 신청입니다.");
@@ -78,9 +86,12 @@ public class AdminCreatorApplicationService {
                 && application.getMember().getDeletedAt() == null) {
             activities.save(new MemberActivity(application.getMember().getId(), RecentActivity.Type.APPLICATION_REJECTED));
         }
+        CommitLog.info(log, "event=creator.application.decided applicationId={} administratorId={} status={}",
+                id, administratorId, status);
         return toDetail(application);
     }
 
+    /** 신청자에게 크리에이터 권한을 부여합니다. */
     private void approveApplicant(Long memberId, String applicationName) {
         Member member = members.findActiveByIdForUpdate(memberId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "활성 신청자만 승인할 수 있습니다."));
@@ -99,6 +110,7 @@ public class AdminCreatorApplicationService {
         member.approveCreator(nickname);
     }
 
+    /** 신청서와 현재 회원 정보를 상세 응답으로 변환합니다. */
     private AdminCreatorApplication.Detail toDetail(CreatorApply application) {
         Member member = application.getMember();
         boolean active = member != null && member.getDeletedAt() == null;
@@ -111,6 +123,7 @@ public class AdminCreatorApplicationService {
                 application.getCanceledAt(), application.getFirstViewedAt());
     }
 
+    /** 크리에이터 신청을 찾을 수 없다는 예외를 생성합니다. */
     private ResponseStatusException notFound() {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, "크리에이터 신청을 찾을 수 없습니다.");
     }

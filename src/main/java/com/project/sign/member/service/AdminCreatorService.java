@@ -1,5 +1,6 @@
 package com.project.sign.member.service;
 
+import com.project.sign.logging.CommitLog;
 import com.project.sign.member.MemberImageUrls;
 import com.project.sign.member.dtos.AdminCreator;
 import com.project.sign.member.dtos.AdminUser;
@@ -15,6 +16,7 @@ import com.project.sign.sign.entities.Status;
 import com.project.sign.sign.repository.SignRequestRepository;
 import com.project.sign.sign.repository.SignatureRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
@@ -28,6 +30,7 @@ import java.util.Map;
 import java.util.Optional;
 
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class AdminCreatorService {
     private final MemberRepository members;
@@ -38,11 +41,13 @@ public class AdminCreatorService {
     private final SignatureRepository signatures;
     private final MemberImageUrls imageUrls;
 
+    /** 크리에이터 목록을 닉네임으로 검색해 페이지 단위로 조회합니다. */
     @Transactional(readOnly = true)
     public AdminCreator.Directory list(String nickname, int page) {
         return list(Role.CREATOR, nickname, page);
     }
 
+    /** 지정한 역할의 회원 목록을 닉네임으로 검색합니다. */
     @Transactional(readOnly = true)
     public AdminCreator.Directory list(Role role, String nickname, int page) {
         var result = members.findByRoleAndDeletedAtIsNullAndNicknameContainingIgnoreCase(
@@ -55,12 +60,14 @@ public class AdminCreatorService {
                 result.getTotalElements(), result.getTotalPages());
     }
 
+    /** 크리에이터 프로필과 사인 활동 통계를 조회합니다. */
     @Transactional(readOnly = true)
     public AdminCreator.Detail detail(Long id) {
         Member member = findManagedMember(id);
         return new AdminCreator.Detail(creatorProfile(member), creatorStatistics(id));
     }
 
+    /** 회원의 프로필과 사인 활동 통계를 조회합니다. */
     @Transactional(readOnly = true)
     public AdminUser.Detail userDetail(Long id) {
         Member member = members.findByIdAndDeletedAtIsNull(id)
@@ -78,11 +85,13 @@ public class AdminCreatorService {
         return new AdminUser.Detail(profile(member, List.of()), null, statistics);
     }
 
+    /** 크리에이터 정보와 선택 플랫폼을 프로필로 변환합니다. */
     private AdminCreator.Profile creatorProfile(Member member) {
         var platforms = memberService.platformsForMembers(List.of(member.getId()));
         return profile(member, platforms.getOrDefault(member.getId(), List.of()));
     }
 
+    /** 크리에이터의 사인 요청 상태별 통계를 조회합니다. */
     private AdminCreator.Statistics creatorStatistics(Long id) {
         var counts = statusCounts(requests.countByCreatorAndStatus(id));
         long total = counts.values().stream().mapToLong(Long::longValue).sum();
@@ -91,12 +100,14 @@ public class AdminCreatorService {
                 signatures.countSentGifts(id));
     }
 
+    /** 조회한 집계 결과를 상태별 건수로 변환합니다. */
     private EnumMap<Status, Long> statusCounts(List<SignRequestRepository.StatusCount> rows) {
         var counts = new EnumMap<Status, Long>(Status.class);
         rows.forEach(row -> counts.put(row.getStatus(), row.getCount()));
         return counts;
     }
 
+    /** 회원의 승인된 크리에이터 신청 정보를 조회합니다. */
     @Transactional(readOnly = true)
     public Optional<AdminCreator.Approval> approval(Long id) {
         findManagedMember(id);
@@ -106,6 +117,7 @@ public class AdminCreatorService {
                         application.getDecisionReason(), application.getDecidedAt()));
     }
 
+    /** 회원의 역할 변경 이력을 조회합니다. */
     @Transactional(readOnly = true)
     public List<AdminCreator.RoleChange> history(Long id) {
         findManagedMember(id);
@@ -116,6 +128,7 @@ public class AdminCreatorService {
                 .toList();
     }
 
+    /** 회원 역할을 변경하고 변경 이력을 기록합니다. */
     @Transactional
     public void changeRole(Long id, Long administratorId, AdminCreator.RoleUpdate update) {
         if (update.role() != Role.USER || update.reason().isBlank()) {
@@ -132,8 +145,11 @@ public class AdminCreatorService {
         member.demoteCreator();
         requests.closePendingByCreator(id);
         roleChanges.save(new CreatorRoleChange(id, administrator, update.reason().strip()));
+        CommitLog.info(log, "event=creator.role.changed memberId={} administratorId={} previousRole={} newRole={}",
+                id, administratorId, Role.CREATOR, Role.USER);
     }
 
+    /** 관리 대상인 활성 회원을 조회합니다. */
     private Member findManagedMember(Long id) {
         return members.findByIdAndDeletedAtIsNull(id)
                 .filter(member -> member.getRole() == Role.CREATOR
@@ -141,12 +157,14 @@ public class AdminCreatorService {
                 .orElseThrow(this::notFound);
     }
 
+    /** 회원과 플랫폼 정보를 관리자용 프로필로 변환합니다. */
     private AdminCreator.Profile profile(Member member, List<CreatorPlatformResponse> platforms) {
         return new AdminCreator.Profile(member.getId(), member.getNickname(),
                 imageUrls.profile(member.getProfileImageKey()), member.getRole(), Boolean.TRUE.equals(member.getAllowSign()),
                 platforms, member.getCreatedAt());
     }
 
+    /** 관리 대상 회원을 찾을 수 없다는 예외를 생성합니다. */
     private ResponseStatusException notFound() {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, "크리에이터를 찾을 수 없습니다.");
     }

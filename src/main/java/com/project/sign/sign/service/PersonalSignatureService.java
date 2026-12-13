@@ -38,6 +38,7 @@ public class PersonalSignatureService {
     private final TransactionTemplate transactions;
     private final JsonMapper json;
 
+    /** 회원이 소유한 개인 사인 목록을 조회합니다. */
     public List<Summary> list(Long ownerId) {
         return signatures.findSummaries(ownerId).stream()
                 .map(row -> new Summary(row.getId(), row.getTitle(), row.getDescription(), row.getCreatedAt(),
@@ -45,11 +46,13 @@ public class PersonalSignatureService {
                 .toList();
     }
 
+    /** 소유한 개인 사인의 상세 정보와 그리기 기록을 조회합니다. */
     public Detail detail(Long ownerId, Long id) {
         PersonalSignature sign = findOwned(ownerId, id);
         return new Detail(id, sign.getTitle(), sign.getDescription(), sign.getRecording() == null ? null : json.readTree(sign.getRecording()));
     }
 
+    /** 검증한 그리기 기록과 이미지를 개인 사인으로 저장합니다. */
     public Long create(Long ownerId, UUID key, boolean representative, JsonNode recording,
                        String title, String description) {
         String path = validateRecording(recording);
@@ -67,6 +70,7 @@ public class PersonalSignatureService {
         });
     }
 
+    /** 개인 사인의 제목과 설명을 변경합니다. */
     @Transactional
     public void update(Long ownerId, Long id, String title, String description) {
         lockOwner(ownerId);
@@ -79,6 +83,7 @@ public class PersonalSignatureService {
         activities.save(new MemberActivity(ownerId, RecentActivity.Type.PERSONAL_SIGNATURE_UPDATED));
     }
 
+    /** 개인 사인을 삭제합니다. */
     @Transactional
     public void delete(Long ownerId, Long id) {
         lockOwner(ownerId);
@@ -86,6 +91,7 @@ public class PersonalSignatureService {
         activities.save(new MemberActivity(ownerId, RecentActivity.Type.PERSONAL_SIGNATURE_DELETED));
     }
 
+    /** 지정한 개인 사인을 대표 사인으로 설정합니다. */
     @Transactional
     public void setRepresentative(Long ownerId, Long id) {
         lockOwner(ownerId);
@@ -94,29 +100,35 @@ public class PersonalSignatureService {
         activities.save(new MemberActivity(ownerId, RecentActivity.Type.REPRESENTATIVE_SIGNATURE_SET));
     }
 
+    /** 지정한 개인 사인의 대표 표시를 해제합니다. */
     @Transactional
     public void clearRepresentative(Long ownerId, Long id) {
         lockOwner(ownerId);
         findOwned(ownerId, id).clearRepresentative();
     }
 
+    /** 회원이 소유한 개인 사인을 찾습니다. */
     private PersonalSignature findOwned(Long ownerId, Long id) {
         return signatures.findByIdAndOwnerId(id, ownerId).orElseThrow(PersonalSignatureService::notFound);
     }
 
+    /** 제목이나 설명의 양끝 공백을 정리합니다. */
     private static String cleanMetadata(String value) {
         return value == null || value.isBlank() ? null : value.strip();
     }
 
+    /** 개인 사인 소유자의 회원 행을 잠급니다. */
     private void lockOwner(Long ownerId) {
         members.findActiveByIdForUpdate(ownerId).orElseThrow(PersonalSignatureService::notFound);
     }
 
+    /** 기존 대표 사인을 해제하고 지정한 사인을 대표로 설정합니다. */
     private void replaceRepresentative(Long ownerId, Long id) {
         signatures.clearRepresentative(ownerId);
         if (signatures.setRepresentative(id, ownerId) != 1) throw notFound();
     }
 
+    /** 그리기 기록의 형식을 검증하고 JSON 문자열로 변환합니다. */
     private String validateRecording(JsonNode recording) {
         if (recording == null || recording.isNull()) throw invalidRecording();
         JsonNode strokes = recording.path("strokes");
@@ -155,14 +167,17 @@ public class PersonalSignatureService {
         return json.createObjectNode().put("version", 1).set("strokes", cleanStrokes).toString();
     }
 
+    /** 값이 숫자이고 지정 범위에 속하는지 검사합니다. */
     private static boolean inRange(JsonNode node, double min, double max) {
         return node.isNumber() && node.doubleValue() >= min && node.doubleValue() <= max;
     }
 
+    /** 개인 사인을 찾을 수 없다는 예외를 생성합니다. */
     private static ResponseStatusException notFound() {
         return new ResponseStatusException(HttpStatus.NOT_FOUND);
     }
 
+    /** 유효하지 않은 그리기 기록을 나타내는 예외를 생성합니다. */
     private static ResponseStatusException invalidRecording() {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, "사인 경로를 확인해 주세요.");
     }

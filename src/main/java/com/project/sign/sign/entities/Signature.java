@@ -100,9 +100,6 @@ public class Signature {
     public void changePublicStatus(boolean status){
         this.publicStatus = status;
     }
-    public void changeOwner(Member newOwner){
-        this.owner = newOwner;
-    }
     // 소유자가 사인에 남기는 메모
     public void changeDescription(String description){
         this.description = description;

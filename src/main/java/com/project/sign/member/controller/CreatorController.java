@@ -5,6 +5,7 @@ import com.project.sign.member.dtos.CreatorApplyRequest;
 import com.project.sign.member.dtos.CreatorApplyResponse;
 import com.project.sign.member.dtos.CreatorPlatformUpdateRequest;
 import com.project.sign.member.dtos.CreatorPlatformResponse;
+import com.project.sign.member.service.CreatorApplicationService;
 import com.project.sign.member.service.CreatorService;
 import com.project.sign.security.TokenUtil;
 import jakarta.validation.Valid;
@@ -26,10 +27,9 @@ public class CreatorController {
     public static final String PLATFORM = CREATOR_PATH + "/platforms";
 
     private final CreatorService creators;
+    private final CreatorApplicationService applications;
 
-     /**
-     * 크리에이터가 사인 요청을 받을지 말지 변경
-     */
+    /** 크리에이터의 사인 요청 수신 설정을 변경합니다. */
     @PreAuthorize("hasRole('CREATOR')")
     @PostMapping(path = ALLOW_SIGN_PATH)
     public ResponseEntity<Void> changeAllowSign(
@@ -42,9 +42,7 @@ public class CreatorController {
         return ResponseEntity.noContent().build();
     }
 
-    /**
-     * 크리에이터의 플랫폼 수정
-     */
+    /** 크리에이터가 선택한 플랫폼을 변경합니다. */
     @PreAuthorize("hasRole('CREATOR')")
     @PutMapping(path = PLATFORM)
     public ResponseEntity<Void> changePlatform(
@@ -56,47 +54,42 @@ public class CreatorController {
         return ResponseEntity.noContent().build();
     }
 
-    /**
-     * 플랫폼 목록 조회
-     */
+    /** 선택 가능한 플랫폼 목록을 조회합니다. */
     @GetMapping(path = PLATFORM)
     public ResponseEntity<List<CreatorPlatformResponse>> findAllPlatform() {
         return ResponseEntity.ok(creators.findAllPlatform());
     }
 
+    /** 크리에이터가 선택한 플랫폼 목록을 조회합니다. */
     @PreAuthorize("hasRole('CREATOR')")
     @GetMapping(path = PLATFORM + "/me")
     public ResponseEntity<CreatorPlatformResponse.Selection> findMyPlatforms(@AuthenticationPrincipal Jwt jwt) {
         return ResponseEntity.ok(creators.findMyPlatforms(TokenUtil.parseId(jwt)));
     }
 
-    /**
-     * 크리에이터 신청
-     * 멤버에서 크리에이터가 되기 위해 신청
-     */
+    /** 크리에이터 신청을 접수합니다. */
     @PreAuthorize("hasRole('USER')")
     @PostMapping(path = CREATOR_PATH)
     public ResponseEntity<Void> creatorApply(
             @AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody CreatorApplyRequest req
     ) {
-        creators.creatorApply(TokenUtil.parseId(jwt), req);
+        applications.creatorApply(TokenUtil.parseId(jwt), req);
 
         return ResponseEntity.noContent().build();
     }
 
-    /**
-     * 크리에이터 신청 여부 조회
-     */
+    /** 로그인한 회원의 크리에이터 신청 상태를 조회합니다. */
     @PreAuthorize("hasRole('USER')")
     @GetMapping(path = CREATOR_PATH)
     public ResponseEntity<CreatorApplyResponse> findCreatorApply(
             @AuthenticationPrincipal Jwt jwt
     ) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(creators.findCreatorApply(TokenUtil.parseId(jwt)));
+                .body(applications.findCreatorApply(TokenUtil.parseId(jwt)));
     }
 
+    /** 대기 중인 크리에이터 신청을 취소합니다. */
     @PreAuthorize("hasRole('USER')")
     @PutMapping(path = CREATOR_PATH + "/{applicationId}/cancel")
     public ResponseEntity<CreatorApplyResponse> cancelApplication(
@@ -104,9 +97,10 @@ public class CreatorController {
             @PathVariable Long applicationId
     ) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(creators.cancelApplication(TokenUtil.parseId(jwt), applicationId));
+                .body(applications.cancelApplication(TokenUtil.parseId(jwt), applicationId));
     }
 
+    /** 크리에이터 신청의 반려 확인을 처리합니다. */
     @PreAuthorize("hasRole('USER')")
     @PutMapping(path = CREATOR_PATH + "/{applicationId}/acknowledgement")
     public ResponseEntity<CreatorApplyResponse> acknowledgeRejection(
@@ -114,6 +108,6 @@ public class CreatorController {
             @PathVariable Long applicationId
     ) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(creators.acknowledgeRejection(TokenUtil.parseId(jwt), applicationId));
+                .body(applications.acknowledgeRejection(TokenUtil.parseId(jwt), applicationId));
     }
 }

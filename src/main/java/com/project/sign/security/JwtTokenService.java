@@ -29,6 +29,7 @@ public class JwtTokenService {
         this.refreshTokenDecoder = refreshTokenDecoder;
     }
 
+    /** 회원과 역할 정보로 액세스 토큰을 생성합니다. */
     public Jwt issueAccess(Long memberId, String role) {
         JwtClaimsSet claims = claims(memberId, JwtConfig.ACCESS_TOKEN_TYPE, JwtConfig.AUDIENCE,
                 JwtConfig.ACCESS_TOKEN_LIFETIME)
@@ -37,6 +38,7 @@ public class JwtTokenService {
         return encode(accessTokenEncoder, claims);
     }
 
+    /** 회원 정보로 갱신 토큰을 생성합니다. */
     public Jwt issueRefresh(Long memberId) {
         JwtClaimsSet claims = claims(memberId, JwtConfig.REFRESH_TOKEN_TYPE, JwtConfig.REFRESH_AUDIENCE,
                 JwtConfig.REFRESH_TOKEN_LIFETIME)
@@ -45,10 +47,12 @@ public class JwtTokenService {
         return encode(refreshTokenEncoder, claims);
     }
 
+    /** 갱신 토큰을 검증하고 회원 ID를 읽습니다. */
     public long readRefreshMemberId(String token) {
         return Long.parseLong(refreshTokenDecoder.decode(token).getSubject());
     }
 
+    /** 토큰 종류와 만료 시각을 포함한 JWT 클레임을 구성합니다. */
     private JwtClaimsSet.Builder claims(Long memberId, String tokenType, String audience, Duration lifetime) {
         Instant now = Instant.now();
         return JwtClaimsSet.builder()
@@ -60,6 +64,7 @@ public class JwtTokenService {
                 .expiresAt(now.plus(lifetime));
     }
 
+    /** 클레임에 서명해 JWT를 생성합니다. */
     private Jwt encode(JwtEncoder encoder, JwtClaimsSet claims) {
         JwsHeader header = JwsHeader.with(JwtConfig.ALGORITHM).build();
         return encoder.encode(JwtEncoderParameters.from(header, claims));
