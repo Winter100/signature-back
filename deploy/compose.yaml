@@ -1,0 +1,65 @@
+name: signletter-prod
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in deploy/.env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - frontend
+      - backend
+
+  frontend:
+    image: ${FRONTEND_IMAGE:?Set FRONTEND_IMAGE in deploy/.env}
+    restart: unless-stopped
+
+  backend:
+    image: ${BACKEND_IMAGE:?Set BACKEND_IMAGE in deploy/.env}
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/signature
+      SPRING_DATASOURCE_USERNAME: signature
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      FRONTEND_ORIGIN: https://${DOMAIN:?Set DOMAIN}
+      JWT_ACCESS_SECRET_BASE64: ${JWT_ACCESS_SECRET_BASE64:?Set JWT_ACCESS_SECRET_BASE64}
+      JWT_REFRESH_SECRET_BASE64: ${JWT_REFRESH_SECRET_BASE64:?Set JWT_REFRESH_SECRET_BASE64}
+      STORAGE_R2_ACCOUNT_ID: ${STORAGE_R2_ACCOUNT_ID:?Set STORAGE_R2_ACCOUNT_ID}
+      STORAGE_R2_BUCKET: ${STORAGE_R2_BUCKET:?Set STORAGE_R2_BUCKET}
+      STORAGE_R2_ACCESS_KEY_ID: ${STORAGE_R2_ACCESS_KEY_ID:?Set STORAGE_R2_ACCESS_KEY_ID}
+      STORAGE_R2_SECRET_ACCESS_KEY: ${STORAGE_R2_SECRET_ACCESS_KEY:?Set STORAGE_R2_SECRET_ACCESS_KEY}
+      STORAGE_R2_SIGNATURE_BUCKET: ${STORAGE_R2_SIGNATURE_BUCKET:?Set STORAGE_R2_SIGNATURE_BUCKET}
+      STORAGE_R2_SIGNATURE_ACCESS_KEY_ID: ${STORAGE_R2_SIGNATURE_ACCESS_KEY_ID:?Set STORAGE_R2_SIGNATURE_ACCESS_KEY_ID}
+      STORAGE_R2_SIGNATURE_SECRET_ACCESS_KEY: ${STORAGE_R2_SIGNATURE_SECRET_ACCESS_KEY:?Set STORAGE_R2_SIGNATURE_SECRET_ACCESS_KEY}
+      STORAGE_R2_PUBLIC_BASE_URL: ${STORAGE_R2_PUBLIC_BASE_URL:?Set STORAGE_R2_PUBLIC_BASE_URL}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: signature
+      POSTGRES_USER: signature
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "signature", "-d", "signature"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  postgres-data:
+  caddy-data:
+  caddy-config:
