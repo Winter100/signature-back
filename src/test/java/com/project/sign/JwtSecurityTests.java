@@ -703,6 +703,7 @@ class JwtSecurityTests {
         for (long id : new long[]{first, third, closed, deleted}) {
             jdbc.update("insert into member_creator_platforms (member_id, platform_id) values (?, ?)", id, platformId);
         }
+        jdbc.update("update members set nickname = ? where id = ?", "서랍속 DoYun", third);
         entityManager.clear();
 
         String base = "/api/v1/member/allow/creators";
@@ -723,6 +724,18 @@ class JwtSecurityTests {
                 .andExpect(jsonPath("$.items").isEmpty())
                 .andExpect(jsonPath("$.page").value(2))
                 .andExpect(jsonPath("$.totalPages").value(2));
+        mvc.perform(get(filtered).param("nickname", "랍 속 do yun")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(third))
+                .andExpect(jsonPath("$.totalCount").value(1));
+        for (String nickname : List.of("Directory Test", "directory closed", "directory deleted", "%", "_")) {
+            mvc.perform(get(filtered).param("nickname", nickname)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items").isEmpty())
+                    .andExpect(jsonPath("$.totalCount").value(0));
+        }
+        mvc.perform(get(filtered + "&page=" + Integer.MAX_VALUE).param("nickname", "doyun"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty())
+                .andExpect(jsonPath("$.totalCount").value(1));
         mvc.perform(get(base + "/page?page=" + Integer.MAX_VALUE)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items").isEmpty())
                 .andExpect(jsonPath("$.totalCount").value(3));
@@ -736,9 +749,39 @@ class JwtSecurityTests {
         for (long id : new long[]{closed, deleted, member.getId()}) {
             mvc.perform(get(base + "/" + id)).andExpect(status().isNotFound());
         }
-        for (String query : List.of("page=-1", "size=0", "size=51", "platformId=0")) {
+        for (String query : List.of("page=-1", "size=0", "size=101", "platformId=0")) {
             mvc.perform(get(base + "/page?" + query)).andExpect(status().isBadRequest());
         }
+    }
+
+    @Test
+    void pagesOneHundredCreatorsInIdOrderAndSearchesBeyondTheFirstPage() throws Exception {
+        long[] ids = new long[101];
+        for (int index = 0; index < ids.length; index++) {
+            ids[index] = createDirectoryCreator("directory-page-" + index);
+        }
+        jdbc.update("update members set nickname = ? where id = ?", "Next Page Creator", ids[100]);
+        entityManager.clear();
+
+        String url = "/api/v1/member/allow/creators/page?size=100";
+        mvc.perform(get(url)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.size").value(100))
+                .andExpect(jsonPath("$.items.length()").value(100))
+                .andExpect(jsonPath("$.items[0].id").value(ids[0]))
+                .andExpect(jsonPath("$.items[99].id").value(ids[99]))
+                .andExpect(jsonPath("$.totalPages").value(2));
+        mvc.perform(get(url + "&page=1")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(ids[100]));
+        mvc.perform(get(url).param("nickname", "next page")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(ids[100]))
+                .andExpect(jsonPath("$.totalCount").value(1));
+
+        jdbc.update("update members set allow_sign = false where id = ?", ids[100]);
+        entityManager.clear();
+        mvc.perform(get(url)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(100))
+                .andExpect(jsonPath("$.totalPages").value(1));
     }
 
     private long createDirectoryCreator(String nickname) {

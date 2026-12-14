@@ -90,11 +90,12 @@ public class MemberController {
     public ResponseEntity<RequestableCreatorPage> requestableCreators(
             @AuthenticationPrincipal Jwt jwt,
             @RequestParam(defaultValue = "0") @Min(0) int page,
-            @RequestParam(defaultValue = "12") @Min(1) @Max(50) int size,
-            @RequestParam(required = false) @Positive Long platformId) {
+            @RequestParam(defaultValue = "12") @Min(1) @Max(100) int size,
+            @RequestParam(required = false) @Positive Long platformId,
+            @RequestParam(defaultValue = "") String nickname) {
         Long viewerId = jwt == null ? null : TokenUtil.parseId(jwt);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(memberService.requestableCreators(page, size, platformId, viewerId));
+                .body(memberService.requestableCreators(page, size, platformId, viewerId, nickname));
     }
 
     /** 사인 요청 가능 크리에이터 한 명을 조회합니다. */

@@ -57,14 +57,16 @@ public class MemberService {
         return toCreatorResponses(memberRepository.findAllByAllowAndRole(true, Role.CREATOR));
     }
 
-    /** 플랫폼 조건과 조회 회원을 반영해 신청 가능 크리에이터를 조회합니다. */
+    /** 플랫폼, 닉네임과 조회 회원을 기준으로 사인 요청 가능 크리에이터를 조회합니다. */
     @Transactional(readOnly = true)
-    public RequestableCreatorPage requestableCreators(int page, int size, Long platformId, Long viewerId) {
+    public RequestableCreatorPage requestableCreators(int page, int size, Long platformId, Long viewerId, String nickname) {
         PageRequest pagination = PageRequest.of(page, size);
+        String searchNickname = nickname.replace(" ", "").strip();
         // JPA accepts an int offset even though the page request can represent larger offsets.
         Page<Member> result = pagination.getOffset() > Integer.MAX_VALUE
-                ? new PageImpl<>(List.of(), pagination, memberRepository.countRequestableCreators(Role.CREATOR, viewerId, platformId))
-                : memberRepository.findRequestableCreators(Role.CREATOR, viewerId, platformId, pagination);
+                ? new PageImpl<>(List.of(), pagination, memberRepository.countRequestableCreators(
+                        Role.CREATOR, viewerId, platformId, searchNickname))
+                : memberRepository.findRequestableCreators(Role.CREATOR, viewerId, platformId, searchNickname, pagination);
         return new RequestableCreatorPage(toCreatorResponses(result.getContent()), result.getTotalElements(),
                 result.getNumber(), result.getSize(), result.getTotalPages());
     }

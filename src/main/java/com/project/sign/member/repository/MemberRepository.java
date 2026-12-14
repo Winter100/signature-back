@@ -41,6 +41,7 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
             from Member m
             where m.role = :role and m.allowSign = true and m.deletedAt is null
             and m.id <> coalesce(:viewerId, 0L)
+            and (:nickname = '' or locate(lower(:nickname), lower(replace(m.nickname, ' ', ''))) > 0)
             and (coalesce(:platformId, 0L) = 0L or exists (
                 select 1 from MemberCreatorPlatform link
                 where link.member = m and link.platform.id = :platformId
@@ -48,10 +49,10 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
             """;
 
     @Query("select m " + REQUESTABLE_CREATOR_FILTER + " order by m.id")
-    Page<Member> findRequestableCreators(Role role, Long viewerId, Long platformId, Pageable pageable);
+    Page<Member> findRequestableCreators(Role role, Long viewerId, Long platformId, String nickname, Pageable pageable);
 
     @Query("select count(m) " + REQUESTABLE_CREATOR_FILTER)
-    long countRequestableCreators(Role role, Long viewerId, Long platformId);
+    long countRequestableCreators(Role role, Long viewerId, Long platformId, String nickname);
 
     Optional<Member> findByIdAndRoleAndAllowSignTrueAndDeletedAtIsNull(Long id, Role role);
 
