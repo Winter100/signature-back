@@ -11,7 +11,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-@RestControllerAdvice(assignableTypes = AuthController.class)
+@RestControllerAdvice(assignableTypes = {AuthController.class, GoogleAuthController.class})
 class AuthExceptionHandler {
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -41,7 +41,7 @@ class AuthExceptionHandler {
         return problem(HttpStatus.CONFLICT, "MEMBER_ALREADY_EXISTS", "이미 사용 중인 이메일입니다.");
     }
 
-    private static boolean isUniqueConstraintViolation(Throwable exception) {
+    static boolean isUniqueConstraintViolation(Throwable exception) {
         for (Throwable cause = exception.getCause(); cause != null; cause = cause.getCause()) {
             if (cause instanceof ConstraintViolationException violation) {
                 return violation.getKind() == ConstraintViolationException.ConstraintKind.UNIQUE

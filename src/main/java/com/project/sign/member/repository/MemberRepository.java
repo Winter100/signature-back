@@ -20,6 +20,10 @@ import java.util.UUID;
 public interface MemberRepository extends JpaRepository<Member, Long> {
     Optional<Member> findByEmailAndDeletedAtIsNull(String email);
 
+    Optional<Member> findByGoogleSubject(String googleSubject);
+
+    boolean existsByEmail(String email);
+
     Optional<Member> findByIdAndDeletedAtIsNull(Long id);
 
     Page<Member> findByRoleAndDeletedAtIsNullAndNicknameContainingIgnoreCase(

@@ -33,8 +33,10 @@ public class Member {
     @Column(nullable = false, unique = true)
     private String email;
 
-    @Column(nullable = false)
     private String hashPassword;
+
+    @Column(name = "google_sub", unique = true)
+    private String googleSubject;
 
     @Column(nullable = false)
     private String nickname;
@@ -70,6 +72,12 @@ public class Member {
 
     public String passwordHash() {
         return hashPassword;
+    }
+
+    public static Member fromGoogle(String email, String googleSubject, String nickname) {
+        Member member = new Member(email, null, nickname);
+        member.googleSubject = googleSubject;
+        return member;
     }
 
     public boolean hasRole(Role target, String message) {

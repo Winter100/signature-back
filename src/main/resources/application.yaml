@@ -25,9 +25,23 @@ springdoc:
     enabled: false
 
 app:
+  auth:
+    google:
+      enabled: ${GOOGLE_OAUTH_ENABLED:false}
+      client-id: ${GOOGLE_OAUTH_CLIENT_ID:}
+      client-secret: ${GOOGLE_OAUTH_CLIENT_SECRET:}
+      redirect-uri: ${GOOGLE_OAUTH_REDIRECT_URI:}
   jwt:
     access-secret: ${JWT_ACCESS_SECRET_BASE64:}
     refresh-secret: ${JWT_REFRESH_SECRET_BASE64:}
+
+server:
+  servlet:
+    session:
+      tracking-modes: cookie
+      cookie:
+        http-only: true
+        same-site: lax
 
 storage:
   r2:

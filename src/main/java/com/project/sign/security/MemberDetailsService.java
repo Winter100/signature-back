@@ -20,6 +20,7 @@ public class MemberDetailsService implements UserDetailsService {
     @Override
     public UserDetails loadUserByUsername(String email) {
         Member member = memberRepository.findByEmailAndDeletedAtIsNull(email)
+                .filter(candidate -> candidate.passwordHash() != null)
                 .orElseThrow(() -> new UsernameNotFoundException("Member not found"));
         return new MemberPrincipal(member, imageUrls.profile(member.getProfileImageKey()));
     }

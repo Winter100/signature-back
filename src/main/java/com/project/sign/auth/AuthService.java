@@ -40,12 +40,19 @@ public class AuthService {
         var credentials = UsernamePasswordAuthenticationToken.unauthenticated(
                 email.toLowerCase(Locale.ROOT), password);
         MemberPrincipal member = (MemberPrincipal) memberAuthentication.authenticate(credentials).getPrincipal();
+        return issueLogin(member.memberId(), member.role(), member.simpleMember());
+    }
 
-        Jwt access = jwtTokenService.issueAccess(member.memberId(), member.role());
-        Jwt refresh = jwtTokenService.issueRefresh(member.memberId());
+    LoginResult issueLogin(Member member) {
+        return issueLogin(member.getId(), member.getRole().name(), simpleMember(member));
+    }
+
+    private LoginResult issueLogin(long memberId, String role, SimpleMemberResponse simpleMember) {
+        Jwt access = jwtTokenService.issueAccess(memberId, role);
+        Jwt refresh = jwtTokenService.issueRefresh(memberId);
         LoginResponse response = new LoginResponse(access.getTokenValue(), "Bearer", lifetime(access),
                 refresh.getTokenValue(), lifetime(refresh));
-        return new LoginResult(response, refresh.getTokenValue(), member.simpleMember());
+        return new LoginResult(response, refresh.getTokenValue(), simpleMember);
     }
 
     /** 갱신 토큰과 회원 상태를 확인해 액세스 토큰을 재발급합니다. */
@@ -64,10 +71,13 @@ public class AuthService {
         Member member = memberRepository.findByIdAndDeletedAtIsNull(memberId)
                 .orElseThrow(() -> new BadCredentialsException("Invalid refresh token"));
         Jwt access = jwtTokenService.issueAccess(member.getId(), member.getRole().name());
-        SimpleMemberResponse simpleMember = new SimpleMemberResponse(
+        return new AccessTokenResult(access.getTokenValue(), "Bearer", lifetime(access), simpleMember(member));
+    }
+
+    private SimpleMemberResponse simpleMember(Member member) {
+        return new SimpleMemberResponse(
                 member.getId(), member.getNickname(), imageUrls.profile(member.getProfileImageKey()),
                 member.getRole(), member.getCreatedAt(), member.getAllowSign(), member.isCreatorVerified());
-        return new AccessTokenResult(access.getTokenValue(), "Bearer", lifetime(access), simpleMember);
     }
 
     /** 토큰 발급 시각과 만료 시각의 차이를 초 단위로 계산합니다. */
