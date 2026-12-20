@@ -22,6 +22,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -96,8 +97,21 @@ class StorageApiTests {
     @Autowired MemberImageStorage images;
     @Autowired SignatureImageStorage giftImages;
     @Autowired JdbcTemplate jdbc;
+    @Autowired ScheduledAnnotationBeanPostProcessor scheduledTasks;
     @MockitoSpyBean(name = "r2Storage") R2Storage storage;
     @MockitoSpyBean(name = "signatureR2Storage") R2Storage signatureStorage;
+
+    @Test
+    void sharedBucketsDoNotScheduleUnreferencedImageScansByDefault() {
+        List<String> scheduledMethods = scheduledTasks.getScheduledTasks().stream()
+                .map(Object::toString)
+                .map(task -> task.substring(task.lastIndexOf('.') + 1))
+                .toList();
+
+        assertThat(scheduledMethods)
+                .contains("deleteDueImages", "purgeRecords")
+                .doesNotContain("deleteUnreferencedImages");
+    }
 
     @Test
     void platformMarkRequiresAdminAndOnlyVerifiedMarksReplaceTheCurrentImage() throws Exception {

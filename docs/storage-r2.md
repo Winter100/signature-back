@@ -36,7 +36,7 @@
 - 서버 배포 전에 운영 PostgreSQL에 `database/storage-image-delete.sql`을 적용합니다.
 - 프로필 이미지를 교체하면 이전 객체 키를 `storage_image_delete`에 기록합니다. 한국 시간 기준으로 교체 후 24시간이 지난 시점 이상의 첫 자정에 삭제합니다.
 - R2 삭제에 실패하면 실패 횟수를 누적하고 다음 자정에 재시도합니다. 서버가 자정에 실행되지 않았다면 다음 자정에 밀린 건을 처리합니다. 삭제 성공 시 완료 시각과 누적 실패 횟수를 보존합니다.
-- 기존 미참조 영구 객체 정리는 생성 후 2일이 지난 프로필 이미지 중 삭제 예약 기록이 없는 경우에 적용됩니다.
+- 미참조 영구 객체 정리 스케줄을 활성화한 경우 생성 후 2일이 지난 프로필 이미지 중 삭제 예약 기록이 없는 객체를 검사합니다.
 
 ## 기존 포토카드 제거 마이그레이션
 
@@ -58,4 +58,8 @@
 - 사인 선물은 `SIGNATURE` 및 `image/png`로 업로드를 발급하고, 브라우저에서 PUT 및 완료 확인을 실행합니다. 선물 요청 `POST /api/v1/sign/request/{requestId}/gift`에는 `imageKey`와 `message`를 보냅니다.
 - Cloudflare R2에서 사인 전용 비공개 버킷을 만들고 공개 개발 URL과 공개 커스텀 도메인을 비활성화합니다. 환경 변수 `STORAGE_R2_SIGNATURE_BUCKET`, `STORAGE_R2_SIGNATURE_ACCESS_KEY_ID`, `STORAGE_R2_SIGNATURE_SECRET_ACCESS_KEY`를 설정합니다. 버킷은 프로필 버킷과 달라야 하며 토큰은 사인 버킷의 Object Read & Write 권한을 사용합니다. 비공개 버킷을 설정하지 않으면 사인 업로드는 HTTP 503을 반환합니다.
 - 사인 버킷의 **Settings → CORS Policy**에 위와 같이 프런트 Origin, PUT, Content-Type, If-None-Match를 등록합니다. **Settings → Object Lifecycle Rules**에서 `staging/`에 생성 후 1일 만료 규칙을 추가하고, `signatures/`에는 자동 만료를 적용하지 않습니다.
-- `GET /api/v1/sign/{id}/image`는 인증된 사인 소유자에게만 이미지를 제공합니다. 복사 후 DB 저장에 실패한 영구 이미지는 생성 후 2일이 지나고 DB 참조가 없는 경우 서버가 정리합니다.
+- `GET /api/v1/sign/{id}/image`는 인증된 사인 소유자에게만 이미지를 제공합니다. 미참조 영구 이미지 정리 스케줄을 활성화한 경우 복사 후 DB 저장에 실패한 영구 이미지 중 생성 후 2일이 지나고 DB 참조가 없는 객체를 정리합니다.
+
+## 미참조 이미지 정리 스케줄
+
+미참조 영구 이미지의 버킷 전체 스캔은 기본적으로 비활성화합니다. 개발과 운영 DB가 동일한 버킷을 사용하는 경우 한 DB에서 참조하지 않는 다른 환경의 이미지가 삭제될 수 있습니다. 두 버킷이 해당 DB 전용으로 분리되어 있을 때만 `storage.r2.unreferenced-cleanup-cron` 설정(환경변수 `STORAGE_R2_UNREFERENCED_CLEANUP_CRON`)에 예를 들어 `0 0 3 * * *`를 지정하여 한국 시간 매일 03시에 실행할 수 있습니다. 이미지 교체에 따른 명시적 삭제 예약과 업로드 기록 정리는 기존 방식대로 동작합니다.

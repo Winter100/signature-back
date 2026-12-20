@@ -80,7 +80,7 @@ public class SignatureImageStorage {
     }
 
     /** 오래된 미참조 사인 이미지를 정리합니다. */
-    @Scheduled(initialDelayString = "PT1M", fixedDelayString = "PT24H")
+    @Scheduled(cron = "${storage.r2.unreferenced-cleanup-cron:-}", zone = "Asia/Seoul")
     void deleteUnreferencedImages() {
         R2Storage r2 = storage.getIfAvailable();
         if (r2 == null) return;
