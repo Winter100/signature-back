@@ -128,6 +128,16 @@ public class SignController {
                 .body(signService.findAllByFanRequestSignList(fanId));
     }
 
+    /** 팬이 보낸 전체 사인 요청 이력을 페이지 단위로 조회합니다. */
+    @GetMapping(SIGN_REQUEST_LIST + "/history")
+    public ResponseEntity<SentRequestPage> sentRequestHistory(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(name = "page", defaultValue = "0") int page,
+            @RequestParam(name = "size", defaultValue = "20") int size) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(signService.sentRequestHistory(TokenUtil.parseId(jwt), page, size));
+    }
+
     /** 회원이 보관 중인 사인 목록을 조회합니다. */
     @GetMapping(path = SIGN_LIST)
     public ResponseEntity<List<StoredSignatureResponse>> findAllSignatureByOwnerId(

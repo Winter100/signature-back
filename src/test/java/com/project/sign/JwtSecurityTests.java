@@ -905,6 +905,57 @@ class JwtSecurityTests {
     }
 
     @Test
+    void pagesAllSentRequestHistoryWithoutRevealingStatusesOrOtherFansRequests() throws Exception {
+        String path = "/api/v1/sign/request/fan/history";
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        Member otherFan = members.saveAndFlush(new Member("history-other@example.com", passwordEncoder.encode(PASSWORD), "other"));
+        Member creator = members.saveAndFlush(new Member("history-creator@example.com", passwordEncoder.encode(PASSWORD), "history creator"));
+        LocalDate date = LocalDate.of(2026, 1, 1);
+        Instant sameTime = Instant.parse("2026-02-01T00:00:00Z");
+        for (int index = 0; index < 21; index++) {
+            SignRequest request = new SignRequest(member, creator, "record-" + index, "cheer", "message", date.plusDays(index));
+            request.changeStatus(Status.values()[index % Status.values().length]);
+            entityManager.persist(request);
+            entityManager.flush();
+            Instant createdAt = index == 20 ? sameTime.minusSeconds(1) : sameTime;
+            jdbc.update("update sign_request set created_at = ? where id = ?", Timestamp.from(createdAt), request.getId());
+        }
+        entityManager.persist(new SignRequest(otherFan, creator, "private", null, null, date));
+        entityManager.flush();
+        entityManager.clear();
+
+        String token = JsonPath.read(login("member@example.com", PASSWORD).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(), "$.accessToken");
+        access(path, token).andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(jsonPath("$.totalCount").value(21))
+                .andExpect(jsonPath("$.page").value(0))
+                .andExpect(jsonPath("$.size").value(20))
+                .andExpect(jsonPath("$.totalPages").value(2))
+                .andExpect(jsonPath("$.items.length()").value(20))
+                .andExpect(jsonPath("$.items[0].nickname").value("record-19"))
+                .andExpect(jsonPath("$.items[0].creatorNickname").value("history creator"))
+                .andExpect(jsonPath("$.items[0].signInscription").value("cheer"))
+                .andExpect(jsonPath("$.items[0].messageToCreator").value("message"))
+                .andExpect(jsonPath("$.items[*].status").doesNotExist())
+                .andExpect(jsonPath("$.items[19].nickname").value("record-0"));
+        access(path + "?page=1&size=20", token).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].nickname").value("record-20"));
+        access(path + "?page=2&size=20", token).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(0));
+        access(path + "?page=-1", token).andExpect(status().isBadRequest());
+        access(path + "?size=51", token).andExpect(status().isBadRequest());
+        access(path + "?size=0", token).andExpect(status().isBadRequest());
+
+        String otherToken = JsonPath.read(login("history-other@example.com", PASSWORD).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(), "$.accessToken");
+        access(path, otherToken).andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalCount").value(1))
+                .andExpect(jsonPath("$.items[0].nickname").value("private"));
+    }
+
+    @Test
     void registeredMemberCanLogInWithAnEncodedPassword() throws Exception {
         register("NEW@example.com", PASSWORD, "new-member")
                 .andExpect(status().isCreated())

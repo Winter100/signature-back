@@ -2,9 +2,11 @@ package com.project.sign.sign.repository;
 
 import com.project.sign.member.dtos.RecentActivity;
 import com.project.sign.member.entities.Member;
+import com.project.sign.sign.dtos.SentRequestPage;
 import com.project.sign.sign.entities.SignRequest;
 import com.project.sign.sign.entities.Status;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -85,6 +87,18 @@ public interface SignRequestRepository extends JpaRepository<SignRequest, Long> 
             order by s.createdAt desc, s.id desc
             """)
     List<SignRequest> findAllByFanRequestSignList(Long fanId, List<Status> statuses);
+
+    @Query(value = """
+            select new com.project.sign.sign.dtos.SentRequestPage$Item(
+                s.id, case when creator.deletedAt is null then creator.nickname else null end,
+                s.nickname, s.signInscription, s.messageToCreator, s.createdAt)
+            from SignRequest s join s.creator creator
+            where s.fan.id = :fanId
+            order by s.createdAt desc, s.id desc
+            """, countQuery = """
+            select count(s) from SignRequest s where s.fan.id = :fanId
+            """)
+    Page<SentRequestPage.Item> findSentRequestHistory(Long fanId, Pageable pageable);
 
     @Modifying
     @Query(value = """

@@ -17,6 +17,8 @@ import com.project.sign.storage.service.SignatureImageStorage;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -114,6 +116,16 @@ public class SignService {
                         request.getId(), fanRequestMember(request.getFan()), fanRequestMember(request.getCreator()),
                         request.getNickname(), request.getSignInscription(), request.getMessageToCreator(), request.getCreatedAt()))
                 .toList();
+    }
+
+    /** 팬이 보낸 전체 사인 요청 이력을 페이지 단위로 조회합니다. */
+    @Transactional(readOnly = true)
+    public SentRequestPage sentRequestHistory(Long fanId, int page, int size) {
+        if (page < 0 || size < 1 || size > 50 || (long) page * size > Integer.MAX_VALUE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "페이지 범위가 올바르지 않습니다.");
+        }
+        Page<SentRequestPage.Item> result = signRequestRepository.findSentRequestHistory(fanId, PageRequest.of(page, size));
+        return new SentRequestPage(result.getContent(), result.getTotalElements(), page, size, result.getTotalPages());
     }
 
     /** 팬이 지정한 크리에이터에게 오늘 보낸 요청을 조회합니다. */
